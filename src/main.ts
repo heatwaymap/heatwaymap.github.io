@@ -280,7 +280,7 @@ async function renameAll() {
   await saveNames(changed);
   showTrips();
 }
-$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { snap: settings.snap, placeNames: settings.placeNames }); changed(); };
+$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames }); changed(); };
 
 // ---- Start
 showSettings(); go('map'); fitTab(); setBusy(true);

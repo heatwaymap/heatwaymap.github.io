@@ -69,20 +69,18 @@ legend { padding: 0; }
 #palettes label { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 32px; }
 .ramp { display: flex; flex: 1; height: 14px; border-radius: 4px; overflow: hidden; }
 .ramp i { flex: 1; }
-#snapBox { top: 12px; right: 12px; display: flex; align-items: center; gap: 8px; padding: 0 14px; min-height: 44px; font-size: 14px; cursor: pointer; }
-#snapBox input { width: 18px; height: 18px; margin: 0; }
 #legend { left: 12px; bottom: 12px; padding: 10px 14px; font-size: 13px; }
 #legend b { display: block; font-weight: 600; margin-bottom: 6px; }
 #legend div { display: flex; }
 #legend span { width: 42px; text-align: center; color: var(--soft); }
 #legend i { display: block; height: 10px; }
 #legend small { display: block; margin-top: 4px; font-size: 13px; }
-#noBaseMap { top: 68px; right: 12px; left: 12px; margin-inline: auto; width: fit-content; padding: 10px 14px; }
+#noBaseMap { top: 12px; right: 12px; left: 12px; margin-inline: auto; width: fit-content; padding: 10px 14px; }
 #empty { left: 0; right: 0; top: 50%; translate: 0 -50%; margin-inline: auto; width: min(300px, calc(100% - 24px)); padding: 18px; text-align: center; }
 #empty p { margin: 0 0 14px; font-size: 15px; }
 #drop { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; font-size: 28px; font-weight: 600; color: #fff; background: #b4431acc; pointer-events: none; }
 /* Phones, upright or on their side: only the map. Pinch to zoom. */
-@media (max-width: 799px), (pointer: coarse) and (max-height: 500px) { #legend, .maplibregl-ctrl-group { display: none; } }
+@media (max-width: 799px), (pointer: coarse) and (max-height: 500px) { #legend, .maplibregl-ctrl-group { display: none; } .maplibregl-ctrl-attrib { font-size: 11px; } }
 @media (max-width: 799px) {
   #panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 64%; border-radius: 16px 16px 0 0; }
 }

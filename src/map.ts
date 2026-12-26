@@ -105,6 +105,11 @@ export const mapReady = loadBaseMap().then(base => {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+  // On a phone the credits fold into an (i) button after a few seconds or on the first touch. OpenStreetMap allows this
+  if (matchMedia('(max-width: 799px), (pointer: coarse) and (max-height: 500px)').matches) {
+    const fold = () => { const c = map.getContainer().querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); };
+    map.once('load', () => setTimeout(fold, 5000));
+  }
   map.on('moveend', () => { if (!heat.empty) { const c = map.getCenter(); write('heatway.view', { center: [c.lng, c.lat], zoom: map.getZoom() }); } });
   Object.assign(window, { heatwayMap: map }); // for tests
   return map;
