@@ -156,5 +156,5 @@ export async function show(bounds: Bounds[]) {
   // Keep clear of the trip panel: at the bottom on a phone, on the left on a computer
   const { clientWidth: w, clientHeight: h } = map.getContainer(), panel = document.getElementById('panel')!;
   const side = panel.offsetWidth > 0 && panel.offsetWidth < w - 40;
-  map.fitBounds(all, { padding: { top: 60, bottom: panel.offsetWidth && !side ? Math.min(h - 160, panel.offsetHeight + 30) : 140, left: side ? panel.offsetWidth + 50 : 40, right: 50 }, maxZoom: 15, duration: 0 });
+  map.fitBounds(all, { padding: { top: 60, bottom: panel.offsetWidth && !side ? Math.min(h - 160, panel.offsetHeight + 30) : w < 800 ? 70 : 140, left: side ? panel.offsetWidth + 50 : 40, right: 50 }, maxZoom: 15, duration: 0 });
 }

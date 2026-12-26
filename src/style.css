@@ -81,10 +81,11 @@ legend { padding: 0; }
 #empty { left: 0; right: 0; top: 50%; translate: 0 -50%; margin-inline: auto; width: min(300px, calc(100% - 24px)); padding: 18px; text-align: center; }
 #empty p { margin: 0 0 14px; font-size: 15px; }
 #drop { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; font-size: 28px; font-weight: 600; color: #fff; background: #b4431acc; pointer-events: none; }
-@media (max-width: 799px) { 
-  #legend { bottom: 64px; }
+/* Phones, upright or on their side: only the map. Pinch to zoom. */
+@media (max-width: 799px), (pointer: coarse) and (max-height: 500px) { #legend, .maplibregl-ctrl-group { display: none; } }
+@media (max-width: 799px) {
   #panel { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 64%; border-radius: 16px 16px 0 0; }
-} /* clear of the map credits */
+}
 @media (min-width: 800px) {
   body { grid-template: auto minmax(0, 1fr) / 340px minmax(0, 1fr); }
   main { grid-area: 1 / 2 / 3 / 3; }
