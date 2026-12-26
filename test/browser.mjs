@@ -1,0 +1,218 @@
+// Drives the built page in Chromium: node test/browser.mjs [library.zip] [output folder]
+import { chromium } from 'playwright-core';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { inflateSync } from 'node:zlib';
+const [zip, out = '/tmp/shots'] = process.argv.slice(2);
+mkdirSync(out, { recursive: true }); mkdirSync('/tmp/tilecache', { recursive: true });
+const curl = promisify(execFile);
+const page0 = pathToFileURL('dist/index.html').href;
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+
+const check = (what, ok, got = '') => { console.log(ok ? 'ok  ' : 'FAIL', what, ok ? '' : got); if (!ok) process.exitCode = 1; };
+const ready = page => page.waitForSelector('body[data-ready]', { timeout: 120000 });
+const imported = async page => { await page.waitForSelector('#summary:not([hidden])', { timeout: 180000 }); await page.waitForFunction(() => !document.getElementById('import').disabled); };
+const add = async (page, files) => { await page.evaluate(() => { document.getElementById('summary').hidden = true; }); await page.setInputFiles('#file', files); await imported(page); };
+const summary = page => page.evaluate(() => [...document.querySelectorAll('#summary h2, #summary summary, #summary li')].map(e => e.textContent));
+
+async function open(size, base, dpr = 1, ctx = null, url = page0) {
+  ctx ??= await browser.newContext({ viewport: size, deviceScaleFactor: dpr });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => { console.log('PAGE ERROR', e.message); process.exitCode = 1; });
+  page.on('console', m => m.type() === 'error' && console.log('console:', m.text().slice(0, 200)));
+  // Map data goes through curl and a cache, so Chrome needs no proxy settings and reruns are quick
+  await page.route('https://tiles.openfreemap.org/**', async r => {
+    if (!base) return r.abort();
+    const f = '/tmp/tilecache/' + r.request().url().replace(/\W+/g, '_');
+    try {
+      if (!existsSync(f)) await curl('curl', ['-sf', '--compressed', '-m', '20', '-o', f, r.request().url()]);
+      await r.fulfill({ body: existsSync(f) ? readFileSync(f) : '', headers: { 'access-control-allow-origin': '*' } });
+    } catch { await r.abort().catch(() => {}); }
+  });
+  await page.goto(url);
+  await ready(page);
+  await page.waitForFunction(() => window.heatwayMap?.loaded(), null, { timeout: 15000 });
+  return page;
+}
+const settle = page => page.evaluate(() => new Promise(r => { const m = window.heatwayMap; m.once('idle', r); m.triggerRepaint(); }));
+const go = async (page, center, zoom) => { const t = Date.now(); await page.evaluate(([c, z]) => window.heatwayMap.jumpTo({ center: c, zoom: z }), [center, zoom]); await settle(page); return Date.now() - t; };
+function pixel(png, x, y) { // minimal PNG reader for screenshots
+  let p = 8, w = 0, type = 0; const idat = [];
+  while (p < png.length) { const n = png.readUInt32BE(p), k = png.toString('latin1', p + 4, p + 8); if (k === 'IHDR') { w = png.readUInt32BE(p + 8); type = png[p + 17]; } if (k === 'IDAT') idat.push(png.subarray(p + 8, p + 8 + n)); p += 12 + n; }
+  const bpp = type === 6 ? 4 : 3, raw = inflateSync(Buffer.concat(idat)), stride = w * bpp; let prev = Buffer.alloc(stride);
+  for (let r = 0; ; r++) {
+    const f = raw[r * (stride + 1)], row = Buffer.from(raw.subarray(r * (stride + 1) + 1, (r + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) { const a = i >= bpp ? row[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0, q = a + b - c; const pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); row[i] += [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f]; }
+    if (r === y) return [...row.subarray(x * bpp, x * bpp + 3)]; prev = row;
+  }
+}
+
+if (!process.env.ONLY_LIBRARY)
+// ---- Heat counting on made-up trips (M1), over a plain background
+{
+  const page = await open({ width: 900, height: 700 }, false);
+  await page.evaluate(() => window.heatwayMap.setPaintProperty('heat', 'raster-opacity', 1));
+  const line = (lat, day, laps = 1) => { const pts = []; let s = 0; for (let l = 0; l < laps; l++) for (let i = 0; i <= 20; i++) { const k = l % 2 ? 20 - i : i; pts.push(`<trkpt lat="${lat}" lon="${0.1 + k * 0.001}"><time>${new Date(Date.UTC(2025, 0, day) + s++ * 10000).toISOString()}</time></trkpt>`); } return `<gpx><trk><name>${lat}-${day}</name><trkseg>${pts.join('')}</trkseg></trk></gpx>`; };
+  const cases = [[48.0, 1, 0], [48.002, 2, 1], [48.004, 3, 2], [48.006, 6, 3], [48.008, 11, 4], [48.01, 21, 5], [48.012, 40, 5]]; // lat, trips, expected colour
+  const files = cases.flatMap(([lat, n]) => Array.from({ length: n }, (_, d) => ({ name: `${lat}-${d}.gpx`, mimeType: 'application/gpx+xml', buffer: Buffer.from(line(lat, d + 1)) })));
+  files.push({ name: 'laps.gpx', mimeType: '', buffer: Buffer.from(line(48.014, 1, 10)) }, { name: 'copy.gpx', mimeType: '', buffer: Buffer.from(line(48.0, 1)) }, { name: 'broken.gpx', mimeType: '', buffer: Buffer.from('<gpx><trk>') }, { name: 'plan.gpx', mimeType: '', buffer: Buffer.from('<gpx><rte><rtept lat="1" lon="1"/></rte></gpx>') });
+  await add(page, files);
+  const ramp = ['ffab66', 'fb8440', 'ec5a2f', 'cb3434', '96204a', '570f45'];
+  for (const zoom of [11, 13, 14, 15, 16.4, 18]) for (const [lat, n, step] of [...cases, [48.014, '1 trip, 10 laps', 0]]) {
+    if (zoom === 11 && lat !== 48.0) continue; // the lines merge there, as rule 5 says
+    await go(page, [0.1105, lat], zoom);
+    if (zoom === 11) continue;
+    const got = pixel(await page.locator('#map').screenshot(), 280, 350).map(v => v.toString(16).padStart(2, '0')).join('');
+    if (got !== ramp[step]) { console.log(`FAIL zoom ${zoom}, ${n} trips: ${got}, expected ${ramp[step]}`); process.exitCode = 1; }
+  }
+  console.log('counting checked;', await page.textContent('#status'), '|', await summary(page));
+  await page.context().close();
+}
+
+// ---- The saved library
+if (!process.env.ONLY_LIBRARY)
+{
+  const file = (name, body) => ({ name, mimeType: 'application/gpx+xml', buffer: Buffer.from(`<gpx>${body}</gpx>`) });
+  const track = (name, lat, date) => `<trk><name>${name}</name><trkseg>${[0, 1, 2].map(i => `<trkpt lat="${lat + i / 1000}" lon="0">${date ? `<time>${new Date(Date.parse(date) + i * 60000).toISOString()}</time>` : ''}</trkpt>`).join('')}</trkseg></trk>`;
+  const good = Array.from({ length: 8 }, (_, i) => file(`good${i}.gpx`, track(`Trip ${i}`, 50 + i / 10, `202${i % 3 + 3}-0${i + 1}-05T10:00:00Z`)));
+  const page = await open({ width: 1100, height: 700 }, false);
+  await page.evaluate(() => document.getElementById('placeNames').click()); // these checks go by the names in the files
+  check('empty map offers one import button', await page.isVisible('#importEmpty'));
+  await page.selectOption('#activity', 'cycling');
+  await add(page, [...good, file('undated.gpx', track('No times', 51.5)), file('broken.gpx', '<trk>'), file('plan.gpx', '<rte><name>My plan</name><rtept lat="50" lon="1"/><rtept lat="50.5" lon="1"/></rte>'), { ...good[0], name: 'again.gpx' }]);
+  let s = await summary(page);
+  check('I7: 9 good and 1 broken adds 9 and names the broken file', s[0] === '9 trips added' && s.some(x => x.startsWith('broken.gpx: ')), s);
+  check('I6: exact copy listed', s.includes('1 exact copy skipped') && s.includes('again.gpx'), s);
+  check('I4: planned route listed', s.includes('1 planned route skipped') && s.includes('My plan (plan.gpx)'), s);
+  const list = () => page.evaluate(() => [...document.querySelectorAll('#list h2, #list b')].map(e => e.firstChild.textContent));
+  let l = await list();
+  check('T1: newest first, undated last', l.join() === '2025,Trip 5,Trip 2,2024,Trip 7,Trip 4,Trip 1,2023,Trip 6,Trip 3,Trip 0,Undated,No times', l.join());
+  const row = await page.locator('#list li').first().innerText();
+  check('T1: name, date, distance, activity', /^Trip 5\s+5 Jun · 0\.2 km · Cycling$/.test(row), row);
+  await page.click('text=Import anyway'); await page.waitForFunction(() => document.querySelector('#summary h2')?.textContent === '1 trip added');
+  await page.waitForFunction(() => !document.getElementById('import').disabled);
+  l = await list(); check('I4: planned route imported anyway', l.includes('My plan') && (await page.textContent('#list')).includes('Planned'), l);
+  await go(page, [0.5, 50.35], 9.5); await page.waitForTimeout(300);
+  await page.click('[data-go=settings]'); await page.check('input[value=Green]'); await page.waitForTimeout(300);
+  await page.close();
+  const again = await open(null, false, 1, page.context());
+  l = await again.evaluate(() => [...document.querySelectorAll('#list b')].map(e => e.textContent));
+  check('trips kept after closing the page', l.length === 10, l);
+  const v = await again.evaluate(() => { const m = window.heatwayMap, c = m.getCenter(); return [c.lng, c.lat, m.getZoom()]; });
+  check('M4: opens on the last view', Math.abs(v[0] - 0.5) < 1e-4 && Math.abs(v[1] - 50.35) < 1e-4 && v[2] === 9.5, v);
+  check('look settings kept', await again.isChecked('input[value=Green]'));
+  await go(again, [0, 50.001], 15);
+  const c = pixel(await again.locator('#map').screenshot(), 380, 350);
+  check('saved trips are drawn', c[1] - c[0] > 20, c); // green over a plain background
+  await add(again, good); s = await summary(again);
+  check('I6: copies found after a reload', s[0] === '0 trips added' && s[1] === '8 exact copies skipped', s);
+  const db = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points']); const a = t.objectStore('trips').getAll(), b = t.objectStore('points').getAll(); t.oncomplete = () => r({ trip: a.result.find(x => x.name === 'Trip 0'), ids: new Set(a.result.map(x => x.id)).size, points: b.result.length, n: b.result[0].lon.length }); }; }));
+  check('each trip has an ID, end time and full points', db.ids === 10 && db.points === 10 && db.trip.end - db.trip.start === 120000 && db.trip.sourceFile === 'good0.gpx' && db.trip.updatedAt > 0, JSON.stringify(db));
+  await page.context().close();
+}
+
+// ---- Tapping, editing and deleting
+if (!process.env.ONLY_LIBRARY)
+{
+  const ride = (name, lat, day) => ({ name: `${name}.gpx`, mimeType: '', buffer: Buffer.from(`<gpx><trk><name>${name}</name><trkseg>${Array.from({ length: 21 }, (_, i) => `<trkpt lat="${lat}" lon="${0.1 + i / 1000}"><time>${new Date(Date.UTC(2025, 0, day, 10, i * 4)).toISOString()}</time></trkpt>`).join('')}</trkseg></trk></gpx>`) });
+  const page = await open({ width: 1100, height: 700 }, false);
+  await page.evaluate(() => document.getElementById('placeNames').click()); // these checks go by the names in the files
+  await add(page, [ride('One', 48, 1), ride('Two', 48, 2), ride('Three', 48.00002, 3), ride('Other', 48.004, 4)]);
+  const tap = async (dy = 0) => { await page.mouse.click(340 + 380 + 180, 350 + dy); await page.waitForTimeout(300); };
+  const rows = () => page.locator('#panel .rows b').allTextContents();
+  const colour = async () => pixel(await page.locator('#map').screenshot(), 500, 350);
+  await go(page, [0.11, 48], 14);
+  await tap(4);
+  check('M3: tapping a road used by 3 trips lists those 3', (await rows()).join() === 'Three,Two,One', await rows());
+  await tap(-120); check('tapping an empty place closes the panel', await page.isHidden('#panel'));
+  await tap(); await page.click('#panel >> text=Two'); await settle(page); await page.waitForTimeout(500);
+  const facts = await page.locator('#panel dd').allTextContents();
+  check('T2: distance, duration and source file', facts[1] === '1.5 km' && facts[2] === '1 h 20 min' && facts[3] === 'Two.gpx', facts);
+  await go(page, [0.11, 48], 14); await page.waitForTimeout(400);
+  let c = await colour(); check('T2: the trip is highlighted', c.join() === '21,88,214', c);
+  await page.fill('#panel input[type=text]', 'Second'); await page.selectOption('#panel select', 'hiking');
+  await page.click('#panel .tick'); await page.waitForTimeout(400);
+  c = await colour(); check('a hidden trip can still be looked at', c.join() === '21,88,214', c);
+  await page.click('#panel >> text=Back');
+  check('T3: a hidden trip leaves the road', (await rows()).join() === 'Three,One', await rows());
+  const text = await page.locator('#list li', { hasText: 'Second' }).innerText();
+  check('T3: and stays in the list with its edits', text.includes('Hiking') && text.includes('Hidden'), text);
+  await page.close();
+  const again = await open(null, false, 1, page.context());
+  const kept = await again.locator('#list li', { hasText: 'Second' }).innerText();
+  check('T3: edits are kept after closing', kept.includes('Hiking') && kept.includes('Hidden'), kept);
+  await go(again, [0.11, 48], 14); await again.evaluate(() => window.heatwayMap.setPaintProperty('heat', 'raster-opacity', 1)); await settle(again);
+  c = pixel(await again.locator('#map').screenshot(), 500, 350); check('T3: heat counts 2 of the 3', c.join() === '251,132,64', c);
+  await again.click('text=Select trips'); await again.locator('.pick', { hasText: 'One' }).click(); await again.locator('.pick', { hasText: 'Three' }).click();
+  await again.click('text=Delete 2'); check('T4: asks first', (await again.locator('#list li').count()) === 4 && await again.isVisible('text=Delete these 2 trips for good?'));
+  await again.click('#tools .danger'); await again.waitForFunction(() => document.querySelectorAll('#list li').length === 2); await settle(again); await again.waitForTimeout(500);
+  c = pixel(await again.locator('#map').screenshot(), 500, 350); check('T4: deleted trips leave the heat', Math.min(...c) > 230, c);
+  const db = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'lines', 'points', 'deleted']); const n = ['trips', 'lines', 'points', 'deleted'].map(s => t.objectStore(s).count()); t.oncomplete = () => r(n.map(x => x.result).join()); }; }));
+  check('T4: all their data is gone, with a record of the IDs', db === '2,2,2,2', db);
+  await add(again, [ride('One', 48, 1)]); check('a deleted trip can be imported again', (await summary(again))[0] === '1 trip added');
+  await again.locator('#list button', { hasText: 'Other' }).click(); await again.click('#panel >> text=Delete trip'); await again.click('#panel >> text=Cancel');
+  await again.click('#panel >> text=Delete trip'); await again.click('#panel .danger'); await again.waitForFunction(() => document.querySelectorAll('#list li').length === 2);
+  check('T4: one trip deleted from its panel', await again.isHidden('#panel') && !(await again.textContent('#list')).includes('Other'));
+  await page.context().close();
+}
+
+// ---- Names by place, backup, delete everything
+if (!process.env.ONLY_LIBRARY)
+{
+  const ride = (name, from, to, day) => ({ name: `${name}.gpx`, mimeType: '', buffer: Buffer.from(`<gpx><trk><name>${name}</name><trkseg>${Array.from({ length: 201 }, (_, i) => `<trkpt lat="${from[1] + (to[1] - from[1]) * i / 200}" lon="${from[0] + (to[0] - from[0]) * i / 200}"><time>${new Date(Date.UTC(2025, 0, day, 10, i)).toISOString()}</time></trkpt>`).join('')}</trkseg></trk></gpx>`) });
+  const york = [-1.082, 53.958], leeds = [-1.549, 53.797], page = await open({ width: 1100, height: 700 }, false);
+  const sent = []; page.context().on('request', r => { if (!/^(file|blob|data):/.test(r.url())) sent.push(`${r.method()} ${r.url()} ${r.postData() ?? ''}`); });
+  await add(page, [ride('a', york, leeds, 1), ride('b', york, leeds, 2), ride('c', leeds, york, 3)]);
+  check('D1: importing sends only map requests', sent.every(s => /^GET https:\/\/tiles\.openfreemap\.org\/\S+ $/.test(s)), sent);
+  const names = p => p.evaluate(() => [...document.querySelectorAll('#list b')].map(e => e.textContent).join());
+  check('trips are named after towns', (await names(page)) === 'Leeds to York,York to Leeds,York to Leeds', await names(page));
+  await page.locator('#list button', { hasText: '2 Jan' }).click(); await page.fill('#panel input[type=text]', 'My ride <&>'); await page.selectOption('#panel select', 'cycling'); await page.click('#panel .tick'); await page.waitForTimeout(200);
+  await page.click('#panel >> text=Close'); await page.click('[data-go=settings]');
+  await page.click('#placeNames'); await page.waitForTimeout(300); check('switched off, file names return and typed names stay', (await names(page)) === 'c,My ride <&>,a', await names(page));
+  await page.click('#placeNames'); await page.waitForTimeout(200);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#backup')]);
+  await download.saveAs('/tmp/backup-test.zip');
+  check('the backup is noted', (await page.textContent('#backupInfo')).includes('Nothing has been added'), await page.textContent('#backupInfo'));
+  const all = p => p.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points', 'lines']); const [a, b, c] = ['trips', 'points', 'lines'].map(s => t.objectStore(s).getAll()); t.oncomplete = () => r(JSON.stringify([a.result, b.result.map(x => [...x.lon, ...x.lat, ...x.time, ...x.segments]), c.result.map(l => l.map(x => x.length))])); }; }));
+  const other = await open({ width: 1100, height: 700 }, false);
+  await add(other, '/tmp/backup-test.zip');
+  check('D2: restoring on an empty device gives the same trips and edits', (await all(other)) === (await all(page)), await summary(other));
+  await go(page, [-1.3155, 53.8775], 11); await go(other, [-1.3155, 53.8775], 11);
+  check('D2: and the same heat', (await page.locator('#map').screenshot()).equals(await other.locator('#map').screenshot()));
+  await other.locator('#list button', { hasText: 'My ride' }).click(); await other.fill('#panel input[type=text]', ''); await other.press('#panel input[type=text]', 'Enter'); await other.click('#panel .tick'); await other.waitForTimeout(200);
+  check('clearing a typed name brings the town name back', !(await names(other)).includes('My ride'), await names(other));
+  await add(other, '/tmp/backup-test.zip'); check('an older backup does not undo later edits', !(await names(other)).includes('My ride') && (await summary(other))[1] === '3 exact copies skipped', await summary(other));
+  const [d2] = await Promise.all([other.waitForEvent('download'), (async () => { await other.click('[data-go=settings]'); await other.click('#backup'); })()]);
+  await d2.saveAs('/tmp/backup-test2.zip'); await page.click('[data-go=trips]'); await add(page, '/tmp/backup-test2.zip');
+  check('a newer backup brings its edits', (await summary(page))[1] === '1 trip updated from the backup' && !(await names(page)).includes('My ride'), await summary(page));
+  await page.click('[data-go=settings]'); await page.click('text=Delete all data'); await page.click('text=Delete everything'); await page.waitForSelector('#empty:not([hidden])');
+  check('delete all data leaves nothing', (await all(page)) === '[[],[],[]]');
+  await page.context().close(); await other.context().close();
+}
+
+// ---- A real library
+if (zip) {
+  const page = await open({ width: 1280, height: 800 }, true);
+  let t = Date.now();
+  await add(page, zip);
+  console.log(`import ${Date.now() - t} ms`, '|', await page.textContent('#status'), '|', await summary(page));
+  await settle(page); await page.screenshot({ path: `${out}/all.png` });
+  console.log('storage:', await page.evaluate(async () => Math.round((await navigator.storage.estimate()).usage / 1e6)), 'MB');
+  await page.close();
+  t = Date.now();
+  const again = await open(null, true, 1, page.context());
+  console.log(`reopen ${Date.now() - t} ms |`, await again.textContent('#status'));
+  await settle(again); await again.screenshot({ path: `${out}/reopened.png` });
+  for (const [name, c, z] of JSON.parse(process.env.VIEWS ?? '[]')) { console.log(name, await go(again, c, z), 'ms'); await again.screenshot({ path: `${out}/${name}.png` }); }
+  await again.click('[data-go=settings]'); await again.waitForTimeout(300); await again.screenshot({ path: `${out}/settings.png` });
+  if (!process.env.NO_PHONE) {
+    const phone = await open({ width: 390, height: 800 }, true, 2);
+    await phone.screenshot({ path: `${out}/phone-empty.png` });
+    await add(phone, zip); await phone.screenshot({ path: `${out}/phone-summary.png` });
+    await phone.click('text=See them on the map'); await settle(phone); await phone.screenshot({ path: `${out}/phone.png` });
+    await phone.click('[data-go=trips]'); await phone.screenshot({ path: `${out}/phone-trips.png` });
+  }
+}
+await browser.close();

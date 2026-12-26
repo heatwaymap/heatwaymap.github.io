@@ -1,0 +1,331 @@
+import './style.css';
+import { makeBackup } from './backup';
+import { droppedFiles, namedByContent } from './files';
+import { STEPS } from './heat';
+import { importFiles, importPlanned, type Result } from './importer';
+import { ACTIVITIES, autoName, deleteEverything, deleteTrips, editTrip, loadLines, loadTrips, newestFirst, openLibrary, saveNames, storageState, type Activity, type TripEdit, type TripInfo } from './library';
+import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, pool, redraw, saveSettings, settings, show, type Bounds } from './map';
+import { nameByPlaces } from './places';
+import type { Drawable } from './worker';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+interface Props { className?: string; type?: string; checked?: boolean; maxLength?: number; ariaLabel?: string; name?: string; value?: string; title?: string; onclick?: () => void; onchange?: () => void }
+const el = (tag: string, props: Props = {}, ...children: (Node | string)[]) => {
+  const e = Object.assign(document.createElement(tag), props as object);
+  e.append(...children);
+  return e;
+};
+const number = (n: number) => Math.round(n).toLocaleString('en-GB');
+const plural = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
+const km = (n: number) => `${n < 10 ? n.toFixed(1) : number(n)} km`;
+const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
+
+let trips: TripInfo[] = [];
+let saving = true;
+
+// ---- Tabs: three on a phone; on a computer the map always shows, beside Trips or Settings
+const wide = matchMedia('(min-width: 800px)');
+function go(tab: string) {
+  document.body.dataset.tab = tab;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) b.setAttribute('aria-current', String(b.dataset.go === tab));
+  if (tab === 'settings') void showStorage();
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>('nav button')) b.onclick = () => go(b.dataset.go!);
+const fitTab = () => { const tab = document.body.dataset.tab!; if (wide.matches && tab === 'map') go('trips'); };
+wide.onchange = fitTab;
+async function showOnMap(bounds: Bounds[]) { if (!wide.matches) go('map'); await show(bounds); }
+
+// ---- Trip rows, shared by the list and the tapped road
+const details = (t: TripInfo, date: Intl.DateTimeFormat) =>
+  [t.start === null ? 'Undated' : date.format(t.start), km(t.distanceKm), ACTIVITIES[t.activity], ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
+const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('b', {}, t.name), el('span', {}, details(t, date))];
+
+// ---- Panel over the map: a tapped road (M3) or one trip (T2-T4)
+const panel = $('panel');
+const fullDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const moment = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const duration = (ms: number) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+function closePanel() { panel.hidden = true; hideSpot(); void focus(null); }
+function fill(heading: string, back: (() => void) | null, ...body: Node[]) {
+  panel.replaceChildren(el('header', {}, ...(back ? [el('button', { onclick: back }, 'Back')] : []), el('h2', {}, heading), el('button', { onclick: closePanel }, 'Close')), ...body);
+  panel.hidden = false; panel.scrollTop = 0;
+}
+function openRoad(ids: string[]) {
+  const here = trips.filter(t => ids.includes(t.id) && !t.hidden);
+  if (!here.length) return closePanel();
+  void focus(null);
+  fill(`${plural(here.length, 'trip')} passed here`, null, el('ul', { className: 'rows' }, ...here.map(t => el('li', {}, el('button', { onclick: () => void openDetail(t.id, ids) }, ...label(t, fullDay))))));
+}
+async function openDetail(id: string, road?: string[]) {
+  const t = trips.find(x => x.id === id);
+  if (!t) return;
+  if (!road) hideSpot();
+  const name = el('input', { type: 'text', value: t.name, maxLength: 200, onchange: () => { const v = name.value.trim(); const auto = autoName(t, settings.placeNames); void edit(id, v ? { name: v, handNamed: v !== auto } : { name: auto, handNamed: false }); if (!v) name.value = auto; } }) as HTMLInputElement;
+  const activity = el('select', { onchange: () => void edit(id, { activity: activity.value as Activity }) }, ...Object.entries(ACTIVITIES).map(([value, text]) => el('option', { value }, text))) as HTMLSelectElement;
+  activity.value = t.activity;
+  const shown = el('input', { type: 'checkbox', checked: !t.hidden, onchange: () => void edit(id, { hidden: !shown.checked }) }) as HTMLInputElement;
+  const facts: [string, string][] = [['Start', t.start === null ? 'Undated' : moment.format(t.start)], ['Distance', km(t.distanceKm)],
+    ['Duration', t.start === null || t.end === null ? 'Unknown' : duration(t.end - t.start)], ['Source file', t.sourceFile], ...(t.fileName !== t.name && t.fileName !== t.sourceFile.replace(/\.gpx$/i, '') ? [['Name in file', t.fileName] as [string, string]] : [])];
+  const remove = el('div', { className: 'remove' });
+  const ask = () => remove.replaceChildren(...confirmDelete([t], () => remove.replaceChildren(el('button', { onclick: ask }, 'Delete trip'))));
+  remove.append(el('button', { onclick: ask }, 'Delete trip'));
+  fill('Trip', road ? () => openRoad(road) : null,
+    el('label', {}, 'Name', name), el('label', {}, 'Activity', activity),
+    el('dl', {}, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])),
+    el('label', { className: 'tick' }, shown, 'Show in the heatmap'), remove);
+  void focus(id);
+  await showOnMap([t.bounds]);
+}
+async function edit(id: string, change: TripEdit) {
+  const trip = trips.find(t => t.id === id);
+  if (!trip) return;
+  try {
+    await editTrip(trip, change);
+    if (change.hidden !== undefined) { await pool.all({ type: 'hide', trip: id, hidden: change.hidden }); await redraw(); }
+    showTrips();
+  } catch (e) { showTrips(); $('status').textContent = `The change was not saved: ${(e as Error).message}.`; }
+}
+/** Asks first, as deleting cannot be undone (T4). */
+function confirmDelete(chosen: TripInfo[], cancel: () => void): Node[] {
+  const go = async () => {
+    const ids = chosen.map(t => t.id);
+    try {
+      await deleteTrips(chosen);
+      trips = trips.filter(t => !ids.includes(t.id));
+      selected = null;
+      closePanel();
+      await pool.all({ type: 'remove', trips: ids });
+      heat.empty = !trips.length;
+      await redraw();
+      showTrips();
+    } catch (e) { cancel(); showTrips(); $('status').textContent = `Nothing was deleted: ${(e as Error).message}.`; }
+  };
+  return [el('p', {}, chosen.length === 1 ? 'Delete this trip for good?' : `Delete these ${number(chosen.length)} trips for good?`),
+    el('div', { className: 'actions' }, el('button', { className: 'danger', onclick: () => void go() }, 'Delete'), el('button', { onclick: cancel }, 'Cancel'))];
+}
+void onTap(ids => { if (ids) openRoad(ids); else closePanel(); });
+
+// ---- Choosing several trips to delete
+let selected: Set<string> | null = null;
+function showTools() {
+  const box = $('tools');
+  box.hidden = !trips.length;
+  if (!selected) return box.replaceChildren(el('button', { onclick: () => { selected = new Set(); showTrips(); } }, 'Select trips'));
+  const chosen = trips.filter(t => selected!.has(t.id)), done = () => { selected = null; showTrips(); };
+  const remove = el('button', { className: 'danger', onclick: () => box.replaceChildren(...confirmDelete(chosen, showTools)) }, `Delete ${number(chosen.length)}`) as HTMLButtonElement;
+  remove.disabled = !chosen.length;
+  const all = chosen.length === trips.length;
+  box.replaceChildren(el('div', { className: 'actions' }, remove, el('button', { onclick: () => { selected = new Set(all ? [] : trips.map(t => t.id)); showTrips(); } }, all ? 'Select none' : 'Select all'), el('button', { onclick: done }, 'Cancel')));
+}
+function row(t: TripInfo) {
+  if (!selected) return el('li', { className: t.hidden ? 'off' : '' }, el('button', { onclick: () => void openDetail(t.id) }, ...label(t, day)));
+  const box = el('input', { type: 'checkbox', checked: selected.has(t.id), onchange: () => { if (box.checked) selected!.add(t.id); else selected!.delete(t.id); showTools(); } }) as HTMLInputElement;
+  return el('li', {}, el('label', { className: 'pick' }, box, el('div', {}, ...label(t, day))));
+}
+
+// ---- Trip list (T1)
+function showTrips() {
+  trips.sort(newestFirst);
+  const groups = new Map<string, TripInfo[]>();
+  for (const t of trips) {
+    const key = t.start === null ? 'Undated' : String(new Date(t.start).getFullYear());
+    groups.set(key, [...(groups.get(key) ?? []), t]);
+  }
+  $('list').replaceChildren(...[...groups].map(([heading, rows]) => el('div', { className: 'group' },
+    el('h2', {}, heading, el('small', {}, `${plural(rows.length, 'trip')} · ${km(rows.reduce((s, t) => s + t.distanceKm, 0))}`)),
+    el('ul', { className: 'rows' }, ...rows.map(row)))));
+  showTools();
+  $('status').textContent = trips.length ? `${plural(trips.length, 'trip')} · ${km(trips.reduce((s, t) => s + t.distanceKm, 0))}` : 'Choose GPX files or a zip of them, or drop them anywhere.';
+  $('legend').hidden = !trips.length;
+  showBackupState();
+  $('empty').hidden = !!trips.length;
+}
+
+// ---- Import
+const draw = (trips: Drawable[]) => pool.all({ type: 'add', trips });
+const activity = () => $<HTMLSelectElement>('activity').value as Activity;
+for (const [value, label] of Object.entries(ACTIVITIES)) $('activity').append(el('option', { value }, label));
+try { $<HTMLSelectElement>('activity').value = localStorage.getItem('heatway.activity') ?? 'motorcycle'; } catch { /* keeps the first */ }
+$('activity').onchange = () => { try { localStorage.setItem('heatway.activity', activity()); } catch { /* a convenience only */ } };
+
+let busy = true; // until the library has loaded
+const setBusy = (on: boolean) => { busy = on; for (const id of ['import', 'importEmpty']) $<HTMLButtonElement>(id).disabled = on; $('progress').hidden = !on; };
+async function run(work: (progress: (done: number, of: number) => void) => Promise<Result>) {
+  if (busy) return;
+  if (!wide.matches) go('trips');
+  selected = null; closePanel();
+  setBusy(true);
+  const bar = $<HTMLProgressElement>('progress');
+  bar.removeAttribute('value'); $('summary').hidden = true; $('empty').hidden = true;
+  $('status').textContent = 'Opening files…';
+  try {
+    const first = !trips.length;
+    const result = await work((done, of) => { bar.value = done / of; $('status').textContent = `Reading ${done} of ${plural(of, 'file')}…`; });
+    trips.push(...result.added);
+    if (result.updated.length && !result.added.length) await redraw();
+    if (result.added.length) {
+      heat.empty = false;
+      await redraw();
+      if (first) await show(trips.map(t => t.bounds));
+      if (first && saving) void storageState(true);
+    }
+    showTrips();
+    showSummary(result, first);
+  } catch (e) {
+    showTrips();
+    $('status').textContent = `The import stopped: ${(e as Error).message}.`;
+  } finally { setBusy(false); }
+}
+const start = (files: File[]) => { if (files.length) void run(progress => importFiles(files, trips, activity(), progress, draw)); };
+
+function showSummary(r: Result, first: boolean) {
+  const box = $('summary');
+  const close = () => { box.hidden = true; };
+  const names = (count: string, items: string[], ...more: Node[]) => items.length ? [el('details', {}, el('summary', {}, count), el('ul', {}, ...items.map(i => el('li', {}, i)))), ...more] : [];
+  const see = el('button', { className: 'primary', onclick: () => { close(); closePanel(); void showOnMap((first ? trips : r.added).map(t => t.bounds)); } }, 'See them on the map');
+  box.replaceChildren(
+    el('h2', {}, `${plural(r.added.length, 'trip')} added`),
+    ...names(`${plural(r.updated.length, 'trip')} updated from the backup`, r.updated),
+    ...names(`${plural(r.duplicates.length, 'exact copy', 'exact copies')} skipped`, r.duplicates),
+    ...names(`${plural(r.planned.length, 'planned route')} skipped`, r.planned.map(p => p.trip.name === p.file.replace(/\.gpx$/i, '') ? p.file : `${p.trip.name} (${p.file})`),
+      el('button', { onclick: () => void run(() => importPlanned(r.planned, activity(), draw)) }, 'Import anyway')),
+    ...names(`${plural(r.failed.length, 'file')} failed`, r.failed),
+    el('div', { className: 'actions' }, ...(r.added.length ? [see] : []), el('button', { onclick: close }, 'Close')));
+  box.hidden = false;
+}
+
+$('import').onclick = $('importEmpty').onclick = () => $('file').click();
+$<HTMLInputElement>('file').onchange = e => { const i = e.target as HTMLInputElement; start([...i.files!]); i.value = ''; };
+let depth = 0;
+const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+addEventListener('dragenter', e => { if (hasFiles(e)) { e.preventDefault(); depth++; $('drop').hidden = busy; } });
+addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; $('drop').hidden = true; } });
+addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+addEventListener('drop', async e => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; start(await droppedFiles(e.dataTransfer!)); });
+
+// ---- Settings and legend
+async function showStorage() {
+  const { kept, used } = await storageState();
+  const size = used === null ? '' : `Heatway uses ${used < 1e6 ? 'less than 1' : number(used / 1e6)} MB. `;
+  $('storage').textContent = !saving ? 'This browser does not let Heatway save trips, so they last until you close the page. A private window can cause this.'
+    : size + (kept ? 'The browser will not clear your trips on its own.' : 'The browser may clear your trips if the device runs very low on space, so save a backup now and then.');
+}
+// ---- Backup and restore (D2)
+const lastBackup = () => { try { return Number(localStorage.getItem('heatway.backup')) || 0; } catch { return 0; } };
+function showBackupState() {
+  const last = lastBackup(), changes = trips.filter(t => Math.max(t.addedAt, t.updatedAt) > last).length;
+  $('backupInfo').textContent = !last ? 'No backup made on this device yet.' : `Last backup: ${moment.format(last)}. ${changes ? `${plural(changes, 'trip')} added or changed since.` : 'Nothing has been added or changed since.'}`;
+  $<HTMLButtonElement>('backup').disabled = !trips.length || !saving;
+  const due = saving && changes > 0 && Date.now() - last > 30 * 86400000;
+  $('remind').hidden = !due;
+  $('remind').replaceChildren(last ? 'Your last backup is over a month old. ' : 'Your trips are not backed up yet. ', el('button', { className: 'link', onclick: () => go('settings') }, 'Back up'));
+}
+$('backup').onclick = async () => {
+  if (busy) return;
+  setBusy(true); $<HTMLButtonElement>('backup').disabled = true;
+  try {
+    const started = Date.now();
+    const file = await makeBackup(trips, pool, (done, of) => { $('backupInfo').textContent = `Packing ${done} of ${plural(of, 'trip')}…`; });
+    const a = el('a') as HTMLAnchorElement;
+    a.href = URL.createObjectURL(file);
+    a.download = `heatway-backup-${new Date().toLocaleDateString('sv')}.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    try { localStorage.setItem('heatway.backup', String(started)); } catch { /* only for the reminder */ }
+    showBackupState();
+  } catch (e) { showBackupState(); $('backupInfo').textContent = `The backup was not made: ${(e as Error).message}.`; }
+  finally { setBusy(false); }
+};
+$('restore').onclick = () => $('file').click(); // a backup is told apart from other zips by what is inside
+function showWipe() {
+  $('wipe').replaceChildren(el('button', { onclick: () => $('wipe').replaceChildren(el('p', {}, 'Delete every trip and setting from this device for good?'),
+    el('div', { className: 'actions' }, el('button', { className: 'danger', onclick: () => void wipe() }, 'Delete everything'), el('button', { onclick: showWipe }, 'Cancel'))) }, 'Delete all data'));
+}
+async function wipe() {
+  if (busy) return;
+  try { await deleteEverything(); location.reload(); } catch (e) { showWipe(); $('storage').textContent = `Nothing was deleted: ${(e as Error).message}.`; }
+}
+showWipe();
+
+const ramp = (colours: string[]) => el('span', { className: 'ramp' }, ...colours.map(c => { const i = el('i'); i.style.background = c; return i; }));
+for (const name of Object.keys(PALETTES))
+  $('palettes').append(el('label', {}, el('input', { type: 'radio', name: 'palette', value: name, onchange: () => { settings.palette = name; changed(); } }), name, ramp(PALETTES[name])));
+function showSettings() {
+  $<HTMLInputElement>('snap').checked = settings.snap;
+  $<HTMLInputElement>('placeNames').checked = settings.placeNames;
+  for (const i of document.querySelectorAll<HTMLInputElement>('input[name=palette]')) i.checked = i.value === settings.palette;
+  $<HTMLInputElement>('line').value = String(settings.linePx); $('lineOut').textContent = `${settings.linePx} px`;
+  $<HTMLInputElement>('ground').value = String(settings.groundM); $('groundOut').textContent = `${settings.groundM} m`;
+  $('legend').replaceChildren(el('b', {}, 'Trips per place'), el('div', {}, ...STEPS.map((from, i) => {
+    const next = STEPS[i + 1], swatch = el('i');
+    swatch.style.background = PALETTES[settings.palette][i];
+    return el('span', {}, swatch, next === undefined ? `${from}+` : next - 1 > from ? `${from}–${next - 1}` : `${from}`);
+  })), el('small', {}, 'Tap a road to see its trips'));
+}
+const changed = () => { showSettings(); saveSettings(); void redraw(); };
+for (const [id, key] of [['line', 'linePx'], ['ground', 'groundM']] as const) {
+  $<HTMLInputElement>(id).oninput = e => { settings[key] = Number((e.target as HTMLInputElement).value); showSettings(); };
+  $(id).onchange = changed;
+}
+$<HTMLInputElement>('snap').onchange = e => { settings.snap = (e.target as HTMLInputElement).checked; changed(); };
+$<HTMLInputElement>('placeNames').onchange = async e => {
+  settings.placeNames = (e.target as HTMLInputElement).checked;
+  saveSettings();
+  await renameAll();
+};
+/** Brings the names the app made in line with the setting. */
+async function renameAll() {
+  const changed = trips.filter(t => !t.handNamed && t.name !== autoName(t, settings.placeNames));
+  for (const t of changed) t.name = autoName(t, settings.placeNames);
+  await saveNames(changed);
+  showTrips();
+}
+$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { snap: settings.snap, placeNames: settings.placeNames }); changed(); };
+
+// ---- Start
+showSettings(); go('map'); fitTab(); setBusy(true);
+$('status').textContent = 'Loading your trips…';
+(async () => {
+  try {
+    saving = await openLibrary();
+    trips = await loadTrips();
+    showTrips();
+    if (trips.length) {
+      $('status').textContent = `Drawing ${plural(trips.length, 'trip')}…`;
+      for (let i = 0; i < trips.length; i += 50) {
+        const some = trips.slice(i, i + 50), lines = await loadLines(some.map(t => t.id));
+        await draw(some.map((t, k) => ({ id: t.id, hidden: t.hidden, lines: lines[k] })));
+        // Trips saved before place names existed. One renamed by hand differs from its file's name and was edited.
+        const old = some.filter(t => t.fileName === undefined);
+        old.forEach(t => Object.assign(t, { fileName: t.name, placeName: nameByPlaces(lines[some.indexOf(t)]), handNamed: t.updatedAt > t.addedAt && t.name !== t.sourceFile.replace(/\.gpx$/i, '') }));
+        for (const t of old) if (!t.handNamed) t.name = autoName(t, settings.placeNames);
+        await saveNames(old);
+      }
+      heat.empty = false;
+      await redraw();
+      if (!lastView) await show(trips.map(t => t.bounds));
+    }
+    showTrips();
+    if (!saving) $('status').textContent = 'This browser does not let Heatway save trips, so they last until you close the page.';
+  } catch (e) { $('status').textContent = `Your trips could not be loaded: ${(e as Error).message}. Reload the page to try again.`; }
+  finally { setBusy(false); document.body.dataset.ready = 'true'; }
+  await takeShared().catch(() => {});
+})();
+
+// ---- Installed app: only when served from the web, not when opened as a file
+if (location.protocol.startsWith('http')) {
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'manifest', href: './manifest.webmanifest' }), Object.assign(document.createElement('link'), { rel: 'icon', href: './icon-192.png' }));
+  void navigator.serviceWorker?.register('./sw.js').catch(() => {});
+}
+/** Imports files another app shared, which the service worker has put aside (I2). */
+async function takeShared() {
+  if (!new URLSearchParams(location.search).has('shared')) return;
+  history.replaceState(null, '', './');
+  const cache = await caches.open('heatway-shared'), files: File[] = [];
+  for (const key of await cache.keys()) {
+    const r = (await cache.match(key))!;
+    files.push(await namedByContent(new File([await r.blob()], decodeURIComponent(r.headers.get('x-name') ?? ''))));
+    await cache.delete(key);
+  }
+  start(files);
+}

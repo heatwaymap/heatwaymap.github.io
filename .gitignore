@@ -1,0 +1,9 @@
+node_modules
+dist
+# Personal trips and pictures of them: this repository is public
+*.gpx
+*.zip
+*.fit
+*.kml
+/*.png
+/*.jpg

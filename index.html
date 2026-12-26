@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff">
+<title>Heatway</title>
+</head>
+<body data-tab="map">
+<main>
+  <div id="map"></div>
+  <label id="snapBox" class="card"><input id="snap" type="checkbox"> Snap to roads <small>when zoomed in</small></label>
+  <div id="legend" class="card" hidden aria-label="Trips per place"></div>
+  <div id="panel" class="card" role="region" aria-label="Trip" hidden></div>
+  <p id="noBaseMap" class="card" hidden>The background map could not be loaded. Your trips still show.</p>
+  <div id="empty" class="card" hidden><p>See where you've been. Your trips stay on this device.</p><button id="importEmpty" class="primary">Import GPX files</button></div>
+</main>
+<aside>
+  <h1>Heatway</h1>
+  <section id="trips" aria-label="Trips">
+    <div id="importBox">
+      <button id="import" class="primary">Import GPX files</button>
+      <input id="file" type="file" multiple accept=".gpx,.zip,application/gpx+xml,application/zip" hidden>
+      <label id="activityBox">New trips are <select id="activity"></select></label>
+    </div>
+    <p id="remind" hidden></p>
+    <p id="status" role="status"></p>
+    <progress id="progress" max="1" value="0" hidden></progress>
+    <div id="summary" hidden></div>
+    <div id="tools" hidden></div>
+    <div id="list"></div>
+  </section>
+  <section id="settings" aria-label="Settings">
+    <h2>Look</h2>
+    <fieldset id="palettes"><legend>Colours</legend></fieldset>
+    <label>Line width <output id="lineOut"></output><input id="line" type="range" min="2" max="10" step="0.5"></label>
+    <label>Ground width <output id="groundOut"></output><input id="ground" type="range" min="0" max="50" step="5"></label>
+    <p>A line uses whichever width is larger. Ground width matters when you zoom in.</p>
+    <button id="reset">Back to the defaults</button>
+    <h2>Trip names</h2>
+    <label class="tick"><input id="placeNames" type="checkbox"> Name trips after the towns where they start and end</label>
+    <p>Names you type yourself always stay. Towns are looked up on this device. Town data: <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+    <h2>Backup</h2>
+    <p>A backup is one zip with all your trips and edits. Restore it here or on another device.</p>
+    <p id="backupInfo" role="status"></p>
+    <div class="actions"><button id="backup">Save a backup</button><button id="restore">Restore</button></div>
+    <h2>Storage</h2>
+    <p id="storage"></p>
+    <div id="wipe"></div>
+    <h2>Map credits</h2>
+    <p><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Drawn with <a href="https://maplibre.org" target="_blank" rel="noopener">MapLibre</a>.</p>
+  </section>
+</aside>
+<nav><button data-go="map">Map</button><button data-go="trips">Trips</button><button data-go="settings">Settings</button></nav>
+<div id="drop" hidden>Drop to import</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
