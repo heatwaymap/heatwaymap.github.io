@@ -13,6 +13,7 @@ export const PATCH_M = 1500;
 const UNEVEN = 0.35; // how far the outline strays from PATCH_M, as a share of it
 const SHIFT = 0.8; // how far the centre may move, as a share of the way to the outline
 const COVERED = 0.95; // a place this far out still counts as inside, so GPS scatter around one home does not add areas
+export const AROUND_M = 400; // roads this far outside an area count too: a trip can be cut short of it
 const STOP_M = 100, STOP_MS = 15 * 60000;
 const HOT_DAYS = 3; // a place where trips start, end or stop on this many days is visited often
 const SAME_M = 300; // visits this close are to the same place
@@ -111,30 +112,37 @@ export const mergePatches = (own: Patch[], other: Patch[]) => [...own, ...other.
 export const isPatch = (p: any): p is Patch => [p?.x, p?.y].every(v => Number.isInteger(v) && v >= 0 && v <= WORLD) && Number.isInteger(p.seed) && p.seed >= 0 && p.seed < 2 ** 32;
 
 /**
- * The parts of the lines outside all areas, and which areas the lines entered. A step from outside to inside is dropped
+ * The parts of the lines outside all areas, which areas the lines entered, and where they were cut (area, x, y, …). A step from outside to inside is dropped
  * whole: its visible part would point at the hidden end.
  */
-export function clipLines(lines: Int32Array[], patches: Patch[]): { lines: Int32Array[]; entered: number[] } {
-  const areas = patches.map((p, i) => ({ ...p, i, r: patchReach(p), step: 50 * unitsPerMetre(p.y) })), out: Int32Array[] = [], entered = new Set<number>();
+export function clipLines(lines: Int32Array[], patches: Patch[]): { lines: Int32Array[]; entered: number[]; cuts: number[] } {
+  const areas = patches.map((p, i) => ({ ...p, i, r: patchReach(p), step: 50 * unitsPerMetre(p.y) })), out: Int32Array[] = [], cuts: number[] = [], entered = new Set<number>();
   for (const line of lines) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < line.length; i += 2) { x0 = Math.min(x0, line[i]); x1 = Math.max(x1, line[i]); y0 = Math.min(y0, line[i + 1]); y1 = Math.max(y1, line[i + 1]); }
     const near = areas.filter(c => c.x + c.r >= x0 && c.x - c.r <= x1 && c.y + c.r >= y0 && c.y - c.r <= y1);
     if (!near.length) { out.push(line); continue; }
-    let run: number[] = [];
-    const flush = () => { if (run.length > 2) out.push(Int32Array.from(run)); run = []; }; // a lone point is no road
+    let run: number[] = [], into = -1; // the area the line was cut at last
+    const flush = (area: number) => {
+      if (run.length > 2) { // a lone point is no road
+        out.push(Int32Array.from(run));
+        if (into >= 0) cuts.push(into, run[0], run[1]);
+        if (area >= 0) cuts.push(area, run[run.length - 2], run[run.length - 1]);
+      }
+      run = []; into = area;
+    };
     for (let i = 0; i < line.length; i += 2) {
       const x = line[i], y = line[i + 1];
-      let inside = false;
+      let inside = -1;
       for (const c of near) {
-        if (Math.abs(x - c.x) <= c.r && Math.abs(y - c.y) <= c.r && depthIn(c, x, y) <= 1) { inside = true; entered.add(c.i); }
-        else if (run.length && crosses(run[run.length - 2], run[run.length - 1], x, y, c)) { flush(); entered.add(c.i); }
+        if (Math.abs(x - c.x) <= c.r && Math.abs(y - c.y) <= c.r && depthIn(c, x, y) <= 1) { inside = c.i; entered.add(c.i); }
+        else if (run.length && crosses(run[run.length - 2], run[run.length - 1], x, y, c)) { flush(c.i); entered.add(c.i); }
       }
-      if (inside) flush(); else run.push(x, y);
+      if (inside >= 0) { if (run.length) flush(inside); else into = inside; } else run.push(x, y);
     }
-    flush();
+    flush(-1);
   }
-  return { lines: out, entered: [...entered] };
+  return { lines: out, entered: [...entered], cuts };
 }
 /** Whether a step between two outside points passes through an area. */
 function crosses(ax: number, ay: number, bx: number, by: number, c: Patch & { r: number; step: number }) {

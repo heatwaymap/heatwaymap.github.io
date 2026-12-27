@@ -3,7 +3,7 @@ import mapWorkerCode from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAX_TILE_ZOOM, TILE, touches, type HeatStyle } from './heat';
 import { Pool } from './pool';
-import type { Patch } from './scramble';
+import { AROUND_M, patchReach, unitsPerMetre, type Patch } from './scramble';
 import type { Hit, RoadTile } from './worker';
 import { toLat, toLon, toX, toY, WORLD } from './trip';
 
@@ -74,14 +74,27 @@ for (const kind of ['heat', 'focus']) maplibregl.addProtocol(kind, async (reques
 export interface SafeView { patches: Patch[]; trips: string[]; heat: boolean }
 const SAFE_ZOOM = 14; // no closer than a town
 const PATCH_FROM_ZOOM = 8; // below this an area is a few pixels wide
+const STREETS_FROM_ZOOM = 10; // below this only main roads can be told apart
+/** Worked out once for each area, from the most detailed road tiles, so that every zoom and tile shows the same streets. */
+const streets = new Map<Patch, Promise<number[][]>>();
+function streetsOf(p: Patch): Promise<number[][]> {
+  let found = streets.get(p);
+  if (!found) streets.set(p, found = (async () => {
+    const span = WORLD / 2 ** roadZoom, wanted: Promise<RoadTile | undefined>[] = [], r = patchReach(p) + AROUND_M * unitsPerMetre(p.y);
+    for (let x = Math.floor((p.x - r) / span); x * span <= p.x + r; x++) for (let y = Math.floor((p.y - r) / span); y * span <= p.y + r; y++) wanted.push(roadsFor(roadZoom, x, y, true));
+    return pool.run<number[][]>({ type: 'streets', patch: p, roads: (await Promise.all(wanted)).filter(t => !!t) });
+  })());
+  return found;
+}
 let safe: SafeView | null = null;
 export const isSafe = () => safe !== null || settings.privacy;
 maplibregl.addProtocol('safe', async (request, abort) => {
   const [z, x, y] = request.url.split('/').slice(-3).map(Number), view = safe, span = WORLD / 2 ** z;
   if (!view) return { data: await createImageBitmap(new ImageData(1, 1)) };
   const colours = PALETTES[settings.palette], look: HeatStyle = view.heat ? style() : { ...style(), colours: [colours[2]], flat: true };
-  const snap = settings.snap && z >= SNAP_FROM_ZOOM, patch = z >= PATCH_FROM_ZOOM && view.patches.some(p => touches(p, x * span, y * span, span));
-  const image = await pool.run<ImageBitmap | null>({ type: 'safeTile', z, x, y, scale, style: look, snap, roads: await roadsFor(z, x, y, snap || patch) }, abort.signal);
+  const snap = settings.snap && z >= SNAP_FROM_ZOOM, near = view.patches.filter(p => touches(p, x * span, y * span, span));
+  const detail = z >= STREETS_FROM_ZOOM ? (await Promise.all(near.map(streetsOf))).flat() : null;
+  const image = await pool.run<ImageBitmap | null>({ type: 'safeTile', z, x, y, scale, style: look, snap, streets: detail, roads: await roadsFor(z, x, y, snap || (!detail && near.length > 0 && z >= PATCH_FROM_ZOOM)) }, abort.signal);
   return { data: image ?? await createImageBitmap(new ImageData(1, 1)) };
 });
 
@@ -155,7 +168,7 @@ export async function showSafe(view: SafeView | null): Promise<number> {
   if (view || settings.privacy) await hideReal();
   const [hidden] = view ? await pool.all({ type: 'safe', patches: view.patches, trips: view.trips }) as number[] : [0];
   if (mine !== latestSafe) return hidden;
-  safe = view;
+  safe = view; streets.clear();
   if (view) {
     version++;
     (map.getSource('safe') as maplibregl.RasterTileSource).setTiles(tiles('safe'));

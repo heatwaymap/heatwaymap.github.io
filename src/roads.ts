@@ -7,7 +7,7 @@ const ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 
 const PENALTY: Record<string, number> = { path: 2, service: 0.7, track: 0.7, busway: 2 };
 
 /** What a scrambled area shows: streets, not every driveway and footpath. */
-export const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']), SIDE_STREETS = new Set(['minor']);
+export const MAIN_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']), SIDE_STREETS = new Set(['minor']), OTHER_ROADS = new Set(['service', 'track', 'path', 'raceway', 'busway']);
 
 /** Reads the roads of one vector tile. `scale` is metres per tile width; (0, 0) is the tile's corner. */
 export function readRoads(bytes: Uint8Array, scale: number, wanted = ROADS): Road[] {

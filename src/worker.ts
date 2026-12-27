@@ -3,9 +3,10 @@ import { crc32, type Packed } from './zip';
 import { parseGpx, writeGpx } from './gpx';
 import { makeTrip, type RawPoints, type Trip } from './trip';
 import { colourise, countTrips, drawPatches, indexTrip, linesIn, lineWidth, TILE, tripsAt, type HeatStyle, type IndexedTrip } from './heat';
-import { MAIN_ROADS, readRoads, SIDE_STREETS } from './roads';
+import { MAIN_ROADS, readRoads } from './roads';
 import { clipLines, placesOf, type Patch, type Places } from './scramble';
 import { RoadNet, snapLine } from './snap';
+import { streetsIn } from './streets';
 import { WORLD } from './trip';
 
 export interface RoadTile { z: number; x: number; y: number; bytes: Uint8Array }
@@ -21,7 +22,9 @@ export type Request =
   | { type: 'places'; id: number; lines: Int32Array[]; points: RawPoints }
   /** Which trips the scrambled map shows, and its scrambled areas. */
   | { type: 'safe'; id: number; patches: Patch[]; trips: string[] }
-  | { type: 'safeTile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; snap: boolean; roads?: RoadTile }
+  /** The streets one scrambled area shows. */
+  | { type: 'streets'; id: number; patch: Patch; roads: RoadTile[] }
+  | { type: 'safeTile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; snap: boolean; roads?: RoadTile; streets: number[][] | null }
   | { type: 'hit'; id: number; x: number; y: number; z: number; reach: number; style: HeatStyle; roads?: RoadTile }
   | { type: 'tile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; roads?: RoadTile; /** Highlight this one trip instead of the heat. */ only?: string };
 export interface Parsed { trips: Trip[]; planned: Trip[] }
@@ -33,7 +36,7 @@ let ctx: OffscreenCanvasRenderingContext2D | null = null;
 type Snapped = Map<string, Float64Array[]>;
 const snappedTiles = new Map<string, Snapped>(), safeSnapped = new Map<string, Snapped>();
 /** Trips with everything inside the scrambled areas cut out. The scrambled map is drawn from these alone. */
-const cut = new Map<string, { trip: IndexedTrip; entered: number[] }>();
+const cut = new Map<string, { trip: IndexedTrip; entered: number[]; cuts: number[] }>();
 let cutBy = '', safeTrips = new Map<string, IndexedTrip>(), safePatches: Patch[] = [];
 const EXTRA_M = 150; // run-up outside the tile, so neighbouring tiles agree where they meet
 
@@ -90,8 +93,8 @@ async function handle(m: Request): Promise<unknown> {
         if (!trip) continue;
         let c = cut.get(id);
         if (!c) {
-          const { lines, entered } = clipLines([...new Set(trip.levels.at(-1)!.map(c => c.pts))], m.patches);
-          cut.set(id, c = { trip: indexTrip(lines), entered });
+          const { lines, ...rest } = clipLines([...new Set(trip.levels.at(-1)!.map(c => c.pts))], m.patches);
+          cut.set(id, c = { trip: indexTrip(lines), ...rest });
         }
         safeTrips.set(id, c.trip);
         for (const i of c.entered) entered.add(i);
@@ -99,13 +102,17 @@ async function handle(m: Request): Promise<unknown> {
       safePatches = m.patches.filter((_, i) => entered.has(i)); // an area no shown trip enters would only point at a place
       return safePatches.length;
     }
+    case 'streets': {
+      const i = (JSON.parse(cutBy || '[]') as Patch[]).findIndex(p => p.x === m.patch.x && p.y === m.patch.y), ends: number[] = [];
+      for (const id of safeTrips.keys()) { const { cuts } = cut.get(id)!; for (let k = 0; k < cuts.length; k += 3) if (cuts[k] === i) ends.push(cuts[k + 1], cuts[k + 2]); }
+      return streetsIn(m.patch, m.roads, ends);
+    }
     case 'safeTile': {
       const px = TILE * m.scale;
       if (ctx?.canvas.width !== px) ctx = new OffscreenCanvas(px, px).getContext('2d', { willReadFrequently: true });
       const snapped = m.snap && m.roads ? snapTile(m.roads, safeTrips, safeSnapped) : undefined;
       const lines = countTrips(ctx!, [...safeTrips.values()], m.z, m.x, m.y, m.scale, m.style, snapped && [...snapped.values()]);
-      const same = (wanted: Set<string>) => (m.roads && m.roads.z === m.z ? readRoads(m.roads.bytes, TILE, wanted) : []);
-      const patches = drawPatches(ctx!, safePatches, same(MAIN_ROADS), same(SIDE_STREETS), m.z, m.x, m.y, m.scale, m.style);
+      const patches = drawPatches(ctx!, safePatches, m.streets, !m.streets && m.roads?.z === m.z ? readRoads(m.roads.bytes, TILE, MAIN_ROADS) : [], m.z, m.x, m.y, m.scale, m.style);
       if (!lines && !patches) return null;
       const image = ctx!.getImageData(0, 0, px, px);
       colourise(image.data, m.style.colours);

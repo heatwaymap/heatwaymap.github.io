@@ -22,13 +22,13 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 | `src/backup.ts`, `src/zip.ts` | Backup: a zip of GPX files plus `heatway.json` with IDs, edits and settings per trip |
 | `src/places.ts`, `src/places.bin` | Naming trips after towns, from a list built into the app (`tools/places.mjs` makes it; GeoNames, CC BY 4.0) |
 | `public/` | Manifest, icons and service worker: offline use and Android sharing |
-| `src/scramble.ts`, `src/share.ts` | Hiding the places someone visits often, and the trips a map for others leaves out |
+| `src/scramble.ts`, `src/streets.ts`, `src/share.ts` | Hiding the places someone visits often, the streets shown there instead, and the trips a map for others leaves out |
 | `src/map.ts` | The map, its heat layer, the last view and look settings |
 | `src/main.ts` | Screens: trip list, trip panel, import summary, settings, legend |
 
 ## Scrambling
 
-"Share a map" and the privacy view never draw the real trips. Every place where trips start, end or stop for 15 minutes on 3 or more different days gets an area with a random, uneven outline (about 1,000 to 2,000 m from its centre), with the place anywhere in its inner 80%. Everything recorded inside is dropped. The map draws the main roads there instead, and a random part of the side streets that thins out towards the outline, or nothing without road data. Which streets are drawn never depends on the trips.
+"Share a map" and the privacy view never draw the real trips. Every place where trips start, end or stop for 15 minutes on 3 or more different days gets an area with a random, uneven outline (about 1,000 to 2,000 m from its centre), with the place anywhere in its inner 80%. Everything recorded inside is dropped. The map draws the main roads there instead, and a random part of the side streets that thins out towards the outline, or nothing without road data. All of it hangs together, with a way in from every place where a visible trip stops at the area. It follows from the road map and what is visible outside, never from what was recorded inside.
 
 - An area is chosen once and kept (`heatway.patches` in the browser's local storage, and in backups). New ones for each share would average out to the real place.
 - The scrambled map has its own layer and is drawn from cut trips only, so nothing real can show while tiles load. It stops at zoom 14 and has no tapping.
