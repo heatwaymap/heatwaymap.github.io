@@ -3,7 +3,7 @@ import mapWorkerCode from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAX_TILE_ZOOM, TILE, touches, type HeatStyle } from './heat';
 import { Pool } from './pool';
-import { patchRadius, type Patch } from './scramble';
+import type { Patch } from './scramble';
 import type { Hit, RoadTile } from './worker';
 import { toLat, toLon, toX, toY, WORLD } from './trip';
 
@@ -73,14 +73,14 @@ for (const kind of ['heat', 'focus']) maplibregl.addProtocol(kind, async (reques
 // ---- The scrambled map: a layer of its own, so nothing real can show through while tiles load
 export interface SafeView { patches: Patch[]; trips: string[]; heat: boolean }
 const SAFE_ZOOM = 14; // no closer than a town
-const PATCH_FROM_ZOOM = 8; // below this a circle is a few pixels wide
+const PATCH_FROM_ZOOM = 8; // below this an area is a few pixels wide
 let safe: SafeView | null = null;
 export const isSafe = () => safe !== null || settings.privacy;
 maplibregl.addProtocol('safe', async (request, abort) => {
   const [z, x, y] = request.url.split('/').slice(-3).map(Number), view = safe, span = WORLD / 2 ** z;
   if (!view) return { data: await createImageBitmap(new ImageData(1, 1)) };
   const colours = PALETTES[settings.palette], look: HeatStyle = view.heat ? style() : { ...style(), colours: [colours[2]], flat: true };
-  const snap = settings.snap && z >= SNAP_FROM_ZOOM, patch = z >= PATCH_FROM_ZOOM && view.patches.some(p => touches(p, patchRadius(p), x * span, y * span, span));
+  const snap = settings.snap && z >= SNAP_FROM_ZOOM, patch = z >= PATCH_FROM_ZOOM && view.patches.some(p => touches(p, x * span, y * span, span));
   const image = await pool.run<ImageBitmap | null>({ type: 'safeTile', z, x, y, scale, style: look, snap, roads: await roadsFor(z, x, y, snap || patch) }, abort.signal);
   return { data: image ?? await createImageBitmap(new ImageData(1, 1)) };
 });
@@ -149,7 +149,7 @@ async function hideReal() {
   focused = null; hideSpot();
 }
 let latestSafe = 0;
-/** Shows the scrambled map, or the real one again, and says how many circles are on it. Without a view, the privacy view shows no trips until it gets one. */
+/** Shows the scrambled map, or the real one again, and says how many areas are scrambled. Without a view, the privacy view shows no trips until it gets one. */
 export async function showSafe(view: SafeView | null): Promise<number> {
   const mine = ++latestSafe, map = await loaded();
   if (view || settings.privacy) await hideReal();

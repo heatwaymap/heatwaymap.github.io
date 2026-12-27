@@ -215,13 +215,13 @@ if (!process.env.ONLY_LIBRARY)
   await see(page, [0.3, 48.2]); check('P6: a trip from yesterday is on it', !(await plain(page)));
   await page.evaluate(() => window.heatwayMap.jumpTo({ zoom: 18 })); check('S12: no closer than zoom 14', (await page.evaluate(() => window.heatwayMap.getZoom())) === 14);
   const circles = p => p.evaluate(() => localStorage.getItem('heatway.patches')), first = await circles(page);
-  check('P2: one circle for each of the two places visited often', JSON.parse(first).length === 2, first);
+  check('P2: one area for each of the two places visited often', JSON.parse(first).length === 2, first);
   await page.close();
   const again = await open(null, false, 1, page.context());
   await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(again);
   check('P7: still on after opening again', (await visible(again)) === 'safe' && await again.isVisible('#privacyNote'), await visible(again));
   await add(again, [...[4, 5, 6].map(n => ride(`more ${n}`, a, b, old(n)))]); await settle(again); await again.waitForTimeout(500);
-  check('P3: another trip between known places adds no circle', (await circles(again)) === first && (await visible(again)) === 'safe');
+  check('P3: another trip between known places adds no area', (await circles(again)) === first && (await visible(again)) === 'safe');
   await again.click('#privacyOff'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
   await go(again, [0.1002, 48], 15); check('turned off, the real map is back', (await visible(again)).startsWith('heat') && (await again.evaluate(() => window.heatwayMap.getZoom())) === 15, await visible(again));
 
@@ -246,7 +246,7 @@ if (!process.env.ONLY_LIBRARY)
   await again.click('[data-go=settings]'); const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#backup')]); await saved.saveAs('/tmp/backup-circles.zip');
   const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#tools >> text=Share a map');
   await other.waitForFunction(() => document.getElementById('panel').textContent.includes('7 trips on this map.'));
-  check('P3: another device restores the same circles from a backup', (await circles(other)) === first, await circles(other));
+  check('P3: another device restores the same areas from a backup', (await circles(other)) === first, await circles(other));
   await page.context().close(); await other.context().close();
 }
 

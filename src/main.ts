@@ -56,7 +56,7 @@ function fill(heading: string, back: (() => void) | null, ...body: Node[]) {
 interface Choice { heat?: boolean }
 let sharing: Choice | null = null;
 let latestView = 0, scrambled = 0; // how many places are hidden on the map in view
-/** Works out the places and circles that are still missing, then shows the map that fits: scrambled or real. */
+/** Works out the places and areas that are still missing, then shows the map that fits: scrambled or real. */
 async function showView() {
   const mine = ++latestView, choice = sharing ?? (settings.privacy ? {} : null);
   $('privacyNote').hidden = !settings.privacy || !trips.length;

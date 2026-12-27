@@ -115,7 +115,7 @@ const finish = (tx: IDBTransaction, work: (tx: IDBTransaction) => void) => new P
   work(tx);
 });
 
-// The circles of the scrambled map. Kept for good, also when their trips are deleted, so every shared map hides the same areas
+// The areas of the scrambled map. Kept for good, also when their trips are deleted, so every shared map hides the same areas
 let patches: Patch[] | null = null;
 export function keptPatches(): Patch[] {
   try { const saved = JSON.parse(localStorage.getItem('heatway.patches') ?? 'null'); if (Array.isArray(saved)) return saved.filter(isPatch); } catch { /* the ones in memory */ }

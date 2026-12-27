@@ -1,5 +1,5 @@
 import type { Road } from './snap';
-import { patchRadius, type Patch } from './scramble';
+import { depthIn, drawsStreet, outline, patchReach, unitsPerMetre, type Patch } from './scramble';
 import { WORLD } from './trip';
 
 export const STEPS = [1, 2, 3, 6, 11, 21]; // first count of each colour, rule 2
@@ -118,30 +118,68 @@ export function countTrips(ctx: Ctx, trips: IndexedTrip[], z: number, x: number,
   return any;
 }
 
-/** Empties the circles and draws every road there once. The result depends on the map and the circles, never on the trips. */
-export function drawPatches(ctx: Ctx, patches: Patch[], roads: Road[], z: number, x: number, y: number, scale: number, style: HeatStyle): boolean {
-  const px = TILE * scale, span = WORLD / 2 ** z, ox = x * span, oy = y * span, k = px / span, circles = new Path2D();
-  let any = false;
-  for (const p of patches) {
-    const r = patchRadius(p);
-    if (!touches(p, r, ox, oy, span)) continue;
-    circles.moveTo((p.x + r - ox) * k, (p.y - oy) * k);
-    circles.arc((p.x - ox) * k, (p.y - oy) * k, r * k, 0, 2 * Math.PI);
-    any = true;
+/** Empties the scrambled areas and draws streets there: main roads up to the outline, and whole side streets here and there. The result depends on the map and the areas, never on the trips. */
+export function drawPatches(ctx: Ctx, patches: Patch[], main: Road[], side: Road[], z: number, x: number, y: number, scale: number, style: HeatStyle): boolean {
+  const px = TILE * scale, span = WORLD / 2 ** z, ox = x * span, oy = y * span, k = px / span, areas = new Path2D();
+  const near = patches.filter(p => touches(p, ox, oy, span));
+  if (!near.length) return false;
+  for (const p of near) {
+    const r = outline(p.seed), u = unitsPerMetre(p.y);
+    r.forEach((m, i) => { const a = i / r.length * 2 * Math.PI; areas[i ? 'lineTo' : 'moveTo']((p.x + m * u * Math.cos(a) - ox) * k, (p.y + m * u * Math.sin(a) - oy) * k); });
+    areas.closePath();
   }
-  if (!any) return false;
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = '#000'; ctx.fill(circles);
-  ctx.clip(circles);
+  ctx.fillStyle = '#000'; ctx.fill(areas);
   ctx.strokeStyle = `rgb(${UNIT},0,0)`; ctx.lineWidth = lineWidth(z, y, style) * scale; ctx.lineJoin = ctx.lineCap = 'round';
+  const add = (pts: ArrayLike<number>) => { for (let i = 0; i < pts.length; i += 2) if (i) ctx.lineTo(pts[i] * scale, pts[i + 1] * scale); else ctx.moveTo(pts[0] * scale, pts[1] * scale); };
+  const wx = (v: number) => ox + v * span / TILE, wy = (v: number) => oy + v * span / TILE;
   ctx.beginPath();
-  for (const { pts } of roads) for (let i = 0; i < pts.length; i += 2) { if (i) ctx.lineTo(pts[i] * scale, pts[i + 1] * scale); else ctx.moveTo(pts[0] * scale, pts[1] * scale); }
+  joined(pieces(side).filter(pts => {
+    const m = pts.length >> 2, mx = wx((pts[m * 2] + pts[(m - 1) * 2]) / 2), my = wy((pts[m * 2 + 1] + pts[(m - 1) * 2 + 1]) / 2);
+    return near.some(p => drawsStreet(p, mx, my) && pts.every((v, i) => i % 2 || depthIn(p, wx(v), wy(pts[i + 1])) < 1));
+  }), main).forEach(add);
+  ctx.stroke();
+  ctx.clip(areas);
+  ctx.beginPath();
+  for (const { pts } of main) add(pts);
   ctx.stroke();
   ctx.restore();
   return true;
 }
-export const touches = (p: Patch, r: number, x: number, y: number, span: number) => p.x + r >= x && p.x - r <= x + span && p.y + r >= y && p.y - r <= y + span;
+/** Leaves out streets that hang in the air: nobody can ride there without a way in. */
+function joined(streets: number[][], main: Road[]): number[][] {
+  const key = (p: number[], i: number) => `${Math.round(p[i] * 8)},${Math.round(p[i + 1] * 8)}`, at = new Map<string, number[][]>(), out = new Set<number[]>(), REACH = 2; // pixels
+  const ends = (p: number[]) => [0, p.length - 2];
+  for (const p of streets) for (const i of ends(p)) { const k = key(p, i); at.get(k)?.push(p) ?? at.set(k, [p]); }
+  const onMain = (x: number, y: number) => main.some(({ pts }) => {
+    for (let i = 2; i < pts.length; i += 2) {
+      const ax = pts[i - 2], ay = pts[i - 1], dx = pts[i] - ax, dy = pts[i + 1] - ay;
+      if (x < Math.min(ax, pts[i]) - REACH || x > Math.max(ax, pts[i]) + REACH || y < Math.min(ay, pts[i + 1]) - REACH || y > Math.max(ay, pts[i + 1]) + REACH) continue;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(ax + t * dx - x, ay + t * dy - y) <= REACH) return true;
+    }
+    return false;
+  });
+  // Streets that leave the tile may be joined in the next one
+  const open = streets.filter(p => ends(p).some(i => p[i] <= 0 || p[i + 1] <= 0 || p[i] >= TILE || p[i + 1] >= TILE || onMain(p[i], p[i + 1])));
+  for (let p; (p = open.pop());) if (!out.has(p)) { out.add(p); for (const i of ends(p)) open.push(...at.get(key(p, i))!); }
+  return [...out];
+}
+/** Streets cut where they meet, so that each piece is drawn whole or not at all. */
+function pieces(roads: Road[]): number[][] {
+  const met = new Map<string, number>(), key = (p: Float64Array, i: number) => `${Math.round(p[i] * 8)},${Math.round(p[i + 1] * 8)}`, out: number[][] = [];
+  for (const { pts } of roads) for (let i = 0; i < pts.length; i += 2) met.set(key(pts, i), (met.get(key(pts, i)) ?? 0) + 1);
+  for (const { pts } of roads) {
+    let piece: number[] = [];
+    for (let i = 0; i < pts.length; i += 2) {
+      piece.push(pts[i], pts[i + 1]);
+      if (piece.length > 2 && (i === pts.length - 2 || met.get(key(pts, i))! > 1)) { out.push(piece); piece = [pts[i], pts[i + 1]]; }
+    }
+  }
+  return out;
+}
+export const touches = (p: Patch, x: number, y: number, span: number) => { const r = patchReach(p); return p.x + r >= x && p.x - r <= x + span && p.y + r >= y && p.y - r <= y + span; };
 
 /** World-unit lines of each trip within a box, joined up again from the chunks that touch it. Full points, or as drawn at a zoom. */
 export function linesIn(trip: IndexedTrip, x0: number, y0: number, x1: number, y1: number, z = Infinity): number[][] {

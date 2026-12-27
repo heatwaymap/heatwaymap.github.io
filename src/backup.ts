@@ -31,7 +31,7 @@ export async function makeBackup(trips: TripInfo[], pool: Pool, progress: (done:
 /** The scrambled areas, so another device hides the same ones. Older backups have none. */
 export function readPatches(bytes: Uint8Array): Patch[] {
   const { scrambled } = JSON.parse(new TextDecoder().decode(bytes));
-  return Array.isArray(scrambled) ? scrambled.filter(isPatch).map(({ x, y }) => ({ x, y })) : [];
+  return Array.isArray(scrambled) ? scrambled.filter(isPatch).map(({ x, y, seed }) => ({ x, y, seed })) : [];
 }
 /** Checks every value, as the file could come from anywhere. */
 export function readList(bytes: Uint8Array): BackupTrip[] {

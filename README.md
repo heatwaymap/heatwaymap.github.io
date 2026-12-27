@@ -28,9 +28,9 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 
 ## Scrambling
 
-"Share a map" and the privacy view never draw the real trips. Every place where trips start, end or stop for 15 minutes on 3 or more different days gets a circle with a 1,500 m radius, whose centre is moved at random by up to 1,200 m. Everything recorded inside is dropped, and all streets there are drawn alike instead, or nothing without road data.
+"Share a map" and the privacy view never draw the real trips. Every place where trips start, end or stop for 15 minutes on 3 or more different days gets an area with a random, uneven outline (about 1,000 to 2,000 m from its centre), with the place anywhere in its inner 80%. Everything recorded inside is dropped. The map draws the main roads there instead, and a random part of the side streets that thins out towards the outline, or nothing without road data. Which streets are drawn never depends on the trips.
 
-- A circle is chosen once and kept (`heatway.patches` in the browser's local storage, and in backups). New ones for each share would average out to the real place.
+- An area is chosen once and kept (`heatway.patches` in the browser's local storage, and in backups). New ones for each share would average out to the real place.
 - The scrambled map has its own layer and is drawn from cut trips only, so nothing real can show while tiles load. It stops at zoom 14 and has no tapping.
 - Other starts and ends show as they are. In a small library that can include the home, so the share screen says when nothing is scrambled.
 - It makes a home hard to find, not impossible: someone with the map still learns the area. `test/scramble.test.ts` plays that person.
