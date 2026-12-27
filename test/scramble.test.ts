@@ -62,8 +62,7 @@ describe('scrambling', () => {
   });
 });
 
-describe('P6: what goes on a shared map', () => {
-  const now = Date.parse('2026-06-20T12:00:00'), trip = (id: string, day: string | null, more = {}) => ({ id, start: day && Date.parse(`${day}T10:00:00`), end: day && Date.parse(`${day}T11:00:00`), addedAt: Date.parse('2026-01-01'), hidden: false, ...more }) as any;
-  const all = [trip('old', '2026-05-01'), trip('new', '2026-06-18'), trip('hidden', '2026-05-02', { hidden: true }), trip('undated', null), trip('undated today', null, { addedAt: now })];
-  it('is every trip but hidden and recent ones', () => { expect(sharedTrips(all, now).map(t => t.id)).toEqual(['old', 'undated']); });
+it('P6: a shared map has every trip but the hidden ones', () => {
+  const trips = [{ id: 'old', hidden: false }, { id: 'hidden', hidden: true }, { id: 'today', hidden: false }] as any;
+  expect(sharedTrips(trips).map(t => t.id)).toEqual(['old', 'today']);
 });

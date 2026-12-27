@@ -211,7 +211,7 @@ if (!process.env.ONLY_LIBRARY)
   await see(page, [0.4998, 48]); check('P1: the end is gone', await plain(page));
   await see(page, [0.3, 48]); check('S11: three trips and one trip have the same colour', (await hex(page)) === 'ec5a2f', await hex(page));
   await page.mouse.click(340 + 600, 350); await page.waitForTimeout(300); check('S12: tapping a road lists no trips', await page.isHidden('#panel'));
-  await see(page, [0.3, 48.2]); check('P6: a trip from yesterday is left out', await plain(page));
+  await see(page, [0.3, 48.2]); check('P6: a trip from yesterday is on it', !(await plain(page)));
   await page.evaluate(() => window.heatwayMap.jumpTo({ zoom: 18 })); check('S12: no closer than zoom 14', (await page.evaluate(() => window.heatwayMap.getZoom())) === 14);
   const circles = p => p.evaluate(() => localStorage.getItem('heatway.patches')), first = await circles(page);
   check('P2: one circle for each of the four places', JSON.parse(first).length === 4, first);
@@ -226,25 +226,25 @@ if (!process.env.ONLY_LIBRARY)
 
   await again.click('[data-go=trips]'); await again.click('#tools >> text=Share a map');
   const counted = n => again.waitForFunction(n => document.getElementById('panel').textContent.includes(`${n} on this map.`), n);
-  await counted('6 trips'); check('the preview shows only the scrambled map', (await visible(again)) === 'safe', await visible(again));
-  check('only the whole map can be shared', (await again.locator('#panel input').count()) === 1 && (await again.textContent('#panel')).includes('1 trip from the last 7 days is left out')); await solid(again);
-  await see(again, [0.3, 48.2]); check('P6: yesterday is not on the shared map', await plain(again));
+  await counted('7 trips'); check('the preview shows only the scrambled map', (await visible(again)) === 'safe', await visible(again));
+  check('only the whole map can be shared', (await again.locator('#panel input').count()) === 1); await solid(again);
+  await see(again, [0.3, 48.2]); check('P6: with the trip from yesterday', !(await plain(again)));
   const heat = again.locator('#panel .tick', { hasText: 'how often' });
   await heat.click(); check('S11: heat asks first, over the whole screen', await again.isVisible('#heatWarning') && await again.isDisabled('#heatYes') && (await again.locator('#heatWarning').boundingBox()).height === 700);
   await again.keyboard.press('Escape'); await again.waitForTimeout(100); check('S11: Escape keeps heat off', !(await heat.locator('input').isChecked()));
   await see(again, [0.3, 48]); check('S11: and the map stays flat', (await hex(again)) === 'ec5a2f', await hex(again));
-  await heat.click(); await again.check('#heatUnderstood'); await again.click('#heatYes'); await counted('6 trips'); await settle(again); await again.waitForTimeout(300);
+  await heat.click(); await again.check('#heatUnderstood'); await again.click('#heatYes'); await counted('7 trips'); await settle(again); await again.waitForTimeout(300);
   await settle(again); await again.waitForTimeout(400); check('S11: heat shows after the tick, six trips in their own colour', await heat.locator('input').isChecked() && (await hex(again)) === 'cb3434', await hex(again));
   const [shot] = await Promise.all([again.waitForEvent('download'), again.click('text=Save picture')]);
   await shot.saveAs('/tmp/picture-test.png'); const png = readFileSync('/tmp/picture-test.png');
   const pw = png.readUInt32BE(16), panelRight = await again.evaluate(() => document.getElementById('panel').getBoundingClientRect().right - document.getElementById('map').getBoundingClientRect().left);
   check('S13: the picture holds only the part of the map in view', shot.suggestedFilename() === 'heatway-map.png' && Math.abs(pw - (1100 - await again.evaluate(() => document.getElementById('map').getBoundingClientRect().left) - Math.max(0, panelRight))) <= 1, pw);
   await again.click('#panel >> text=Close'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
-  await again.click('#tools >> text=Share a map'); await counted('6 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
+  await again.click('#tools >> text=Share a map'); await counted('7 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
   await again.click('#panel >> text=Close');
   await again.click('[data-go=settings]'); const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#backup')]); await saved.saveAs('/tmp/backup-circles.zip');
   const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#tools >> text=Share a map');
-  await other.waitForFunction(() => document.getElementById('panel').textContent.includes('6 trips on this map.'));
+  await other.waitForFunction(() => document.getElementById('panel').textContent.includes('7 trips on this map.'));
   check('P3: another device restores the same circles from a backup', (await circles(other)) === first, await circles(other));
   await page.context().close(); await other.context().close();
 }

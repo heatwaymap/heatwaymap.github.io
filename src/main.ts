@@ -6,7 +6,7 @@ import { importFiles, importPlanned, type Result } from './importer';
 import { ACTIVITIES, autoName, deleteEverything, deleteTrips, editTrip, keepPatches, keptPatches, loadLines, loadPoints, loadTrips, newestFirst, openLibrary, saveNames, storageState, type Activity, type TripEdit, type TripInfo } from './library';
 import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, picture, pool, redraw, saveSettings, settings, show, showSafe, type Bounds } from './map';
 import { nameByPlaces } from './places';
-import { isRecent, sharedTrips } from './share';
+import { sharedTrips } from './share';
 import { addPatches, type Places } from './scramble';
 import type { Drawable } from './worker';
 
@@ -101,7 +101,6 @@ async function openShare() {
     choice.heat = heatBox.checked; void update();
   } }) as HTMLInputElement;
   const save = el('button', { className: 'primary', onclick: () => void savePicture() }, 'Save picture') as HTMLButtonElement;
-  const held = trips.filter(t => !t.hidden && isRecent(t)).length;
   let turn = 0;
   const update = async () => {
     const mine = ++turn, n = sharedTrips(trips).length;
@@ -129,7 +128,6 @@ async function openShare() {
   sharing = choice;
   fill('Share a map', null,
     el('p', {}, 'The map now shows what others will see. The area around every start and end is scrambled. The picture shows the map as you see it.'),
-    ...(held ? [el('p', {}, `${plural(held, 'trip')} from the last 7 days ${held === 1 ? 'is' : 'are'} left out, as recent trips can show that you are away from home.`)] : []),
     el('label', { className: 'tick' }, heatBox, 'Show how often you used each road'),
     count, el('div', { className: 'actions' }, save), info);
   await update();
