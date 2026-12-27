@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addPatches, clipLines, mergePatches, patchRadius, placesOf, type Patch } from '../src/scramble';
-import { chooseTrips } from '../src/share';
+import { sharedTrips } from '../src/share';
 import { toX, toY } from '../src/trip';
 
 /** Repeatable random numbers. */
@@ -65,7 +65,5 @@ describe('scrambling', () => {
 describe('P6: what goes on a shared map', () => {
   const now = Date.parse('2026-06-20T12:00:00'), trip = (id: string, day: string | null, more = {}) => ({ id, start: day && Date.parse(`${day}T10:00:00`), end: day && Date.parse(`${day}T11:00:00`), addedAt: Date.parse('2026-01-01'), hidden: false, ...more }) as any;
   const all = [trip('old', '2026-05-01'), trip('new', '2026-06-18'), trip('hidden', '2026-05-02', { hidden: true }), trip('undated', null), trip('undated today', null, { addedAt: now })];
-  const ids = (c: object) => chooseTrips(all, c, now).map(t => t.id).join();
-  it('leaves out hidden and recent trips', () => { expect(ids({})).toBe('old,undated'); expect(ids({ recent: true })).toBe('old,new,undated,undated today'); });
-  it('goes by dates and by picked trips', () => { expect(ids({ from: '2026-05-01', to: '2026-05-01' })).toBe('old'); expect(ids({ from: '2026-05-02' })).toBe(''); expect(ids({ ids: ['undated', 'hidden'] })).toBe('undated'); });
+  it('is every trip but hidden and recent ones', () => { expect(sharedTrips(all, now).map(t => t.id)).toEqual(['old', 'undated']); });
 });

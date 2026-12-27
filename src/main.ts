@@ -6,7 +6,7 @@ import { importFiles, importPlanned, type Result } from './importer';
 import { ACTIVITIES, autoName, deleteEverything, deleteTrips, editTrip, keepPatches, keptPatches, loadLines, loadPoints, loadTrips, newestFirst, openLibrary, saveNames, storageState, type Activity, type TripEdit, type TripInfo } from './library';
 import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, picture, pool, redraw, saveSettings, settings, show, showSafe, type Bounds } from './map';
 import { nameByPlaces } from './places';
-import { chooseTrips, isRecent, type Choice } from './share';
+import { isRecent, sharedTrips } from './share';
 import { addPatches, type Places } from './scramble';
 import type { Drawable } from './worker';
 
@@ -53,6 +53,7 @@ function fill(heading: string, back: (() => void) | null, ...body: Node[]) {
   panel.classList.toggle('share', !!sharing); panel.hidden = false; panel.scrollTop = 0;
 }
 // ---- The scrambled map: the privacy view, and what a shared map would show
+interface Choice { heat?: boolean }
 let sharing: Choice | null = null;
 let latestView = 0;
 /** Works out the places and circles that are still missing, then shows the map that fits: scrambled or real. */
@@ -74,7 +75,7 @@ async function showView() {
   if (mine !== latestView) return;
   const patches = addPatches(keptPatches(), trips.map(t => t.places!));
   keepPatches(patches);
-  await showSafe({ patches, trips: chooseTrips(trips, choice).map(t => t.id), heat: !!choice.heat });
+  await showSafe({ patches, trips: sharedTrips(trips).map(t => t.id), heat: !!choice.heat });
 }
 async function repaint() { await redraw(); if (sharing || settings.privacy) await showView(); }
 
@@ -91,20 +92,19 @@ function askHeat(): Promise<boolean> {
     box.returnValue = 'no';
   });
 }
-async function openShare(ids?: string[]) {
-  const choice: Choice = { ids }, date = (text: string, key: 'from' | 'to') => { const i = el('input', { type: 'date', onchange: () => { choice[key] = i.value || undefined; void update(); } }) as HTMLInputElement; return el('label', {}, text, i); };
+async function openShare() {
+  const choice: Choice = {};
   const count = el('p', {}), info = el('p', {});
   count.setAttribute('role', 'status'); info.setAttribute('role', 'status');
-  const recent = el('input', { type: 'checkbox', onchange: () => { choice.recent = recent.checked; void update(); } }) as HTMLInputElement;
   const heatBox = el('input', { type: 'checkbox', onchange: async () => {
     if (heatBox.checked) { heatBox.checked = false; heatBox.checked = await askHeat(); }
     choice.heat = heatBox.checked; void update();
   } }) as HTMLInputElement;
   const save = el('button', { className: 'primary', onclick: () => void savePicture() }, 'Save picture') as HTMLButtonElement;
-  const newest = trips.filter(t => !t.hidden && isRecent(t) && (!ids || ids.includes(t.id))).length;
+  const held = trips.filter(t => !t.hidden && isRecent(t)).length;
   let turn = 0;
   const update = async () => {
-    const mine = ++turn, n = chooseTrips(trips, choice).length;
+    const mine = ++turn, n = sharedTrips(trips).length;
     save.disabled = true; count.textContent = 'Scrambling…'; info.textContent = '';
     try {
       await showView();
@@ -128,9 +128,8 @@ async function openShare(ids?: string[]) {
   if (!wide.matches) go('map');
   sharing = choice;
   fill('Share a map', null,
-    el('p', {}, 'The map now shows what others will see. The area around every start and end is scrambled. Move the map to choose what is in the picture.'),
-    ...(ids ? [] : [el('div', { className: 'dates' }, date('From', 'from'), date('To', 'to'))]),
-    ...(newest ? [el('label', { className: 'tick' }, recent, `Include ${plural(newest, 'trip')} from the last 7 days`), el('small', {}, 'Recent trips can show that you are away from home.')] : []),
+    el('p', {}, 'The map now shows what others will see. The area around every start and end is scrambled. The picture shows the map as you see it.'),
+    ...(held ? [el('p', {}, `${plural(held, 'trip')} from the last 7 days ${held === 1 ? 'is' : 'are'} left out, as recent trips can show that you are away from home.`)] : []),
     el('label', { className: 'tick' }, heatBox, 'Show how often you used each road'),
     count, el('div', { className: 'actions' }, save), info);
   await update();
@@ -200,10 +199,9 @@ function showTools() {
   if (!selected) return box.replaceChildren(el('div', { className: 'actions' }, el('button', { onclick: () => void openShare() }, 'Share a map'), el('button', { onclick: () => { selected = new Set(); showTrips(); } }, 'Select trips')));
   const chosen = trips.filter(t => selected!.has(t.id)), done = () => { selected = null; showTrips(); };
   const remove = el('button', { className: 'danger', onclick: () => box.replaceChildren(...confirmDelete(chosen, showTools)) }, `Delete ${number(chosen.length)}`) as HTMLButtonElement;
-  const share = el('button', { onclick: () => { done(); void openShare(chosen.map(t => t.id)); } }, `Share ${number(chosen.length)}`) as HTMLButtonElement;
-  remove.disabled = share.disabled = !chosen.length;
+  remove.disabled = !chosen.length;
   const all = chosen.length === trips.length;
-  box.replaceChildren(el('div', { className: 'actions' }, share, remove, el('button', { onclick: () => { selected = new Set(all ? [] : trips.map(t => t.id)); showTrips(); } }, all ? 'Select none' : 'Select all'), el('button', { onclick: done }, 'Cancel')));
+  box.replaceChildren(el('div', { className: 'actions' }, remove, el('button', { onclick: () => { selected = new Set(all ? [] : trips.map(t => t.id)); showTrips(); } }, all ? 'Select none' : 'Select all'), el('button', { onclick: done }, 'Cancel')));
 }
 function row(t: TripInfo) {
   if (!selected) return el('li', { className: t.hidden ? 'off' : '' }, el('button', { onclick: () => void openDetail(t.id) }, ...label(t, day)));

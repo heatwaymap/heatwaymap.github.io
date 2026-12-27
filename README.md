@@ -22,7 +22,7 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 | `src/backup.ts`, `src/zip.ts` | Backup: a zip of GPX files plus `heatway.json` with IDs, edits and settings per trip |
 | `src/places.ts`, `src/places.bin` | Naming trips after towns, from a list built into the app (`tools/places.mjs` makes it; GeoNames, CC BY 4.0) |
 | `public/` | Manifest, icons and service worker: offline use and Android sharing |
-| `src/scramble.ts`, `src/share.ts` | Hiding where trips start, end and stop, and which trips go on a map for others |
+| `src/scramble.ts`, `src/share.ts` | Hiding where trips start, end and stop, and the trips a map for others leaves out |
 | `src/map.ts` | The map, its heat layer, the last view and look settings |
 | `src/main.ts` | Screens: trip list, trip panel, import summary, settings, legend |
 
