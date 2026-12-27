@@ -209,12 +209,13 @@ if (!process.env.ONLY_LIBRARY)
   check('P7: the privacy view takes the real layers off the map', (await visible(page)) === 'safe', await visible(page));
   await see(page, [0.1002, 48]); check('P1: the start is gone', await plain(page));
   await see(page, [0.4998, 48]); check('P1: the end is gone', await plain(page));
+  await see(page, [0.1002, 48.2]); check('P1: a place visited once is left alone', !(await plain(page)));
   await see(page, [0.3, 48]); check('S11: three trips and one trip have the same colour', (await hex(page)) === 'ec5a2f', await hex(page));
   await page.mouse.click(340 + 600, 350); await page.waitForTimeout(300); check('S12: tapping a road lists no trips', await page.isHidden('#panel'));
   await see(page, [0.3, 48.2]); check('P6: a trip from yesterday is on it', !(await plain(page)));
   await page.evaluate(() => window.heatwayMap.jumpTo({ zoom: 18 })); check('S12: no closer than zoom 14', (await page.evaluate(() => window.heatwayMap.getZoom())) === 14);
   const circles = p => p.evaluate(() => localStorage.getItem('heatway.patches')), first = await circles(page);
-  check('P2: one circle for each of the four places', JSON.parse(first).length === 4, first);
+  check('P2: one circle for each of the two places visited often', JSON.parse(first).length === 2, first);
   await page.close();
   const again = await open(null, false, 1, page.context());
   await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(again);
@@ -225,7 +226,7 @@ if (!process.env.ONLY_LIBRARY)
   await go(again, [0.1002, 48], 15); check('turned off, the real map is back', (await visible(again)).startsWith('heat') && (await again.evaluate(() => window.heatwayMap.getZoom())) === 15, await visible(again));
 
   await again.click('[data-go=trips]'); await again.click('#tools >> text=Share a map');
-  const counted = n => again.waitForFunction(n => document.getElementById('panel').textContent.includes(`${n} on this map.`), n);
+  const counted = n => again.waitForFunction(n => document.getElementById('panel').textContent.includes(`${n} on this map. 2 places you visit often are scrambled.`), n);
   await counted('7 trips'); check('the preview shows only the scrambled map', (await visible(again)) === 'safe', await visible(again));
   check('only the whole map can be shared', (await again.locator('#panel input').count()) === 1); await solid(again);
   await see(again, [0.3, 48.2]); check('P6: with the trip from yesterday', !(await plain(again)));

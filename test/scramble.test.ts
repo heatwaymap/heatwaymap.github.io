@@ -13,7 +13,7 @@ const rides = (n: number, rand: () => number) => Array.from({ length: n }, (_, k
   const a = (k / n) * 2 * Math.PI, sx = (rand() - 0.5) * 80, sy = (rand() - 0.5) * 80;
   return [Int32Array.from(Array.from({ length: 601 }, (_, i) => at(sx + i * 20 * Math.cos(a), sy + i * 20 * Math.sin(a))).flat())];
 });
-const places = (lines: Int32Array[]) => ({ ends: lines.flatMap(l => [...l.slice(0, 2), ...l.slice(-2)]), stops: [] as number[] });
+const places = (lines: Int32Array[], day: number) => ({ day, places: placesOf(lines, { lon: new Int32Array(0), lat: new Int32Array(0), time: new Float64Array(0), segments: [] }) });
 /** Someone who has only the shared map: takes the cut ends, and works out the middle of the circle they lie on. */
 function guessHome(ends: number[][]) {
   let m = ends.map(([x, y]) => [x - h[0], y - h[1], 1, (x - h[0]) ** 2 + (y - h[1]) ** 2]);
@@ -29,14 +29,22 @@ describe('scrambling', () => {
     expect(misses[20]).toBeGreaterThan(300); expect(misses[100]).toBeGreaterThan(700);
   }, 30000);
   it('and the test would notice a circle around the home itself', () => { const all = rides(40, dice(1)); expect(guessHome(cutEnds(all, [{ x: h[0], y: h[1] }]))).toBeLessThan(40); });
-  it('P1: covers both ends of a single trip, with a margin', () => {
-    const [ride] = rides(1, dice(2)), patches = addPatches([], [places(ride)]), l = ride[0];
-    expect(patches).toHaveLength(2);
-    for (const [x, y] of [[l[0], l[1]], [l[l.length - 2], l[l.length - 1]]]) expect(patches.some(p => Math.hypot(p.x - x, p.y - y) < patchRadius(p) * 0.96)).toBe(true);
+  it('P1: covers a place visited on 3 days, by starts, ends or stops', () => {
+    const go = (day: number | null, east: number, stop?: number) => ({ day, places: { ends: [...at(0, 0), ...at(east, 9000)] as number[], stops: stop === undefined ? [] : at(stop, 20000) as number[] } });
+    const count = (...t: ReturnType<typeof go>[]) => addPatches([], t).length;
+    expect(count(go(1, 0), go(2, 5000))).toBe(0);
+    expect(count(go(1, 0), go(1, 5000), go(1, 10000), go(2, 15000))).toBe(0); // many trips, two days
+    expect(count(go(1, 0), go(2, 5000), go(3, 10000))).toBe(1);
+    expect(count(go(1, 0), go(2, 0), go(3, 0))).toBe(2);
+    expect(count(go(1, 0, 0), go(2, 5000, 50), go(3, 10000, 100))).toBe(2);
+    expect(count(go(null, 0), go(null, 5000), go(null, 10000))).toBe(1);
   });
-  it('P1: covers stops that two trips share, not a single one', () => {
-    const p = (east: number, stop: number) => ({ ends: [...at(east, 0), ...at(east, 100)], stops: at(stop, 9000) as number[] });
-    expect(addPatches([], [p(0, 0), p(0, 5000)])).toHaveLength(1); expect(addPatches([], [p(0, 0), p(0, 100)])).toHaveLength(2);
+  it('P1: leaves no start or end close to a hotspot in view', () => {
+    const near = { day: 9, places: { ends: [...at(450, 0), ...at(30000, 0)] as number[], stops: [] } };
+    for (let seed = 0; seed < 50; seed++) {
+      const patches = addPatches([], [...[1, 2, 3].map(day => ({ day, places: { ends: [...at(0, 0)] as number[], stops: [] } })), near], dice(seed)), [x, y] = at(450, 0);
+      expect(patches.some(p => Math.hypot(p.x - x, p.y - y) < patchRadius(p))).toBe(true);
+    }
   });
   it('P3: keeps circles, and adds none for a new trip from the same home', () => {
     const rand = dice(3), all = rides(10, rand), first = addPatches([], all.map(places), rand), again = addPatches(first, [...all, ...rides(1, dice(4))].map(places), rand);

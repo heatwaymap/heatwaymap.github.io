@@ -149,12 +149,12 @@ async function hideReal() {
   focused = null; hideSpot();
 }
 let latestSafe = 0;
-/** Shows the scrambled map, or the real one again. Without a view, the privacy view shows no trips until it gets one. */
-export async function showSafe(view: SafeView | null) {
+/** Shows the scrambled map, or the real one again, and says how many circles are on it. Without a view, the privacy view shows no trips until it gets one. */
+export async function showSafe(view: SafeView | null): Promise<number> {
   const mine = ++latestSafe, map = await loaded();
   if (view || settings.privacy) await hideReal();
-  if (view) await pool.all({ type: 'safe', patches: view.patches, trips: view.trips });
-  if (mine !== latestSafe) return;
+  const [hidden] = view ? await pool.all({ type: 'safe', patches: view.patches, trips: view.trips }) as number[] : [0];
+  if (mine !== latestSafe) return hidden;
   safe = view;
   if (view) {
     version++;
@@ -166,6 +166,7 @@ export async function showSafe(view: SafeView | null) {
     map.setLayoutProperty('heat', 'visibility', 'visible');
   }
   map.setLayoutProperty('safe', 'visibility', view ? 'visible' : 'none');
+  return hidden;
 }
 /** A picture of the scrambled map as it is on screen, with the credits the map data asks for. */
 export async function picture(): Promise<Blob> {

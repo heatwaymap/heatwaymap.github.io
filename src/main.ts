@@ -55,12 +55,12 @@ function fill(heading: string, back: (() => void) | null, ...body: Node[]) {
 // ---- The scrambled map: the privacy view, and what a shared map would show
 interface Choice { heat?: boolean }
 let sharing: Choice | null = null;
-let latestView = 0;
+let latestView = 0, scrambled = 0; // how many places are hidden on the map in view
 /** Works out the places and circles that are still missing, then shows the map that fits: scrambled or real. */
 async function showView() {
   const mine = ++latestView, choice = sharing ?? (settings.privacy ? {} : null);
   $('privacyNote').hidden = !settings.privacy || !trips.length;
-  if (!choice) { delete document.body.dataset.safe; return showSafe(null); }
+  if (!choice) { delete document.body.dataset.safe; await showSafe(null); return; }
   document.body.dataset.safe = choice.heat ? 'heat' : 'flat';
   if (settings.privacy && !sharing) await showSafe(null); // nothing real stays on screen meanwhile
   const missing = trips.filter(t => !t.places);
@@ -73,9 +73,9 @@ async function showView() {
     await saveNames(some); // keeps the places without counting as an edit
   }
   if (mine !== latestView) return;
-  const patches = addPatches(keptPatches(), trips.map(t => t.places!));
+  const patches = addPatches(keptPatches(), trips.map(t => ({ day: t.start && Math.floor(t.start / 86400000), places: t.places! })));
   keepPatches(patches);
-  await showSafe({ patches, trips: sharedTrips(trips).map(t => t.id), heat: !!choice.heat });
+  scrambled = await showSafe({ patches, trips: sharedTrips(trips).map(t => t.id), heat: !!choice.heat });
 }
 async function repaint() { await redraw(); if (sharing || settings.privacy) await showView(); }
 
@@ -108,7 +108,7 @@ async function openShare() {
     try {
       await showView();
       if (mine !== turn) return;
-      count.textContent = `${plural(n, 'trip')} on this map.`; save.disabled = !n;
+      count.textContent = `${plural(n, 'trip')} on this map. ${scrambled ? `${plural(scrambled, 'place')} you visit often ${scrambled === 1 ? 'is' : 'are'} scrambled.` : 'No place is scrambled: you have not been anywhere on 3 different days. Every start and end shows, also your home.'}`; save.disabled = !n;
     } catch (e) { if (mine === turn) count.textContent = `The map could not be scrambled: ${(e as Error).message}.`; }
   };
   const savePicture = async () => {
@@ -127,7 +127,7 @@ async function openShare() {
   if (!wide.matches) go('map');
   sharing = choice;
   fill('Share a map', null,
-    el('p', {}, 'The map now shows what others will see. The area around every start and end is scrambled. The picture shows the map as you see it.'),
+    el('p', {}, 'The map now shows what others will see. The area around places you visit often is scrambled. Other starts and ends show as they are. The picture shows the map as you see it.'),
     el('label', { className: 'tick' }, heatBox, 'Show how often you used each road'),
     count, el('div', { className: 'actions' }, save), info);
   await update();

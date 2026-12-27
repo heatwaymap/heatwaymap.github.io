@@ -97,7 +97,7 @@ async function handle(m: Request): Promise<unknown> {
         for (const i of c.entered) entered.add(i);
       }
       safePatches = m.patches.filter((_, i) => entered.has(i)); // a circle no shown trip enters would only point at a place
-      return null;
+      return safePatches.length;
     }
     case 'safeTile': {
       const px = TILE * m.scale;

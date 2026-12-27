@@ -1,5 +1,5 @@
 /**
- * Hides where trips start, end and regularly stop in anything meant for others. Around each such place lies a circle whose
+ * Hides the places someone visits often in anything meant for others. Around each such place lies a circle whose
  * centre was moved at random. Everything recorded inside is dropped, and the map draws every road there instead.
  */
 import { metres, toLat, toX, toY, WORLD, type RawPoints } from './trip';
@@ -13,16 +13,17 @@ export const PATCH_M = 1500;
 const SHIFT = 0.8; // how far the centre may move, as a share of the radius
 const COVERED = 0.95; // a place this far out still counts as inside, so GPS scatter around one home does not add circles
 const STOP_M = 100, STOP_MS = 15 * 60000;
-const SAME_M = 300; // stops of different trips this close are the same place
-const GROUP_M = 500; // starts and ends this close share one circle
+const HOT_DAYS = 3; // a place where trips start, end or stop on this many days is visited often
+const SAME_M = 300; // visits this close are to the same place
+const GROUP_M = 500; // places this close share one circle
 
 /** World units per metre. */
 const unitsPerMetre = (y: number) => WORLD / (40075016.7 * Math.cos((toLat(y) * Math.PI) / 180));
 export const patchRadius = (p: Patch) => PATCH_M * unitsPerMetre(p.y);
 
-/** Every place where a line of the trip begins or ends, and every stop of 15 minutes or more. */
+/** Where the trip begins and ends, and every stop of 15 minutes or more. */
 export function placesOf(lines: Int32Array[], raw: RawPoints): Places {
-  const ends = lines.flatMap(l => [l[0], l[1], l[l.length - 2], l[l.length - 1]]), stops: number[] = [];
+  const ends = lines.length ? [...lines[0].slice(0, 2), ...lines[lines.length - 1].slice(-2)] : [], stops: number[] = [];
   const n = raw.lon.length, away = (i: number, j: number) => metres(raw.lon[i] / 1e7, raw.lat[i] / 1e7, raw.lon[j] / 1e7, raw.lat[j] / 1e7) > STOP_M;
   for (let i = 0; i < n - 1;) {
     let j = i + 1;
@@ -33,16 +34,22 @@ export function placesOf(lines: Int32Array[], raw: RawPoints): Places {
 }
 
 const random = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
-/** The circles kept so far, plus new ones until every place is covered. */
-export function addPatches(kept: Patch[], trips: Places[], rand = random): Patch[] {
-  const out = [...kept], places: [number, number][] = [];
-  for (const { ends } of trips) for (let i = 0; i < ends.length; i += 2) places.push([ends[i], ends[i + 1]]);
-  // A single stop leaves no trace on the map, so only places where two trips stopped matter
-  const stops = trips.flatMap(({ stops }, trip) => Array.from({ length: stops.length / 2 }, (_, i) => ({ trip, x: stops[i * 2], y: stops[i * 2 + 1] })));
-  for (const s of stops) if (stops.some(o => o.trip !== s.trip && Math.hypot(o.x - s.x, o.y - s.y) <= SAME_M * unitsPerMetre(s.y))) places.push([s.x, s.y]);
-
+/**
+ * The circles kept so far, plus new ones until every place visited on HOT_DAYS different days is covered. Days, not trips:
+ * a ride out and back is one visit. Trips without a day each count as a day of their own.
+ */
+export function addPatches(kept: Patch[], trips: { day: number | null; places: Places }[], rand = random): Patch[] {
+  const out = [...kept], visits = trips.flatMap(({ day, places: { ends, stops } }, trip) => {
+    const all = [...ends, ...stops], on = day ?? `trip ${trip}`;
+    return Array.from({ length: all.length / 2 }, (_, i) => ({ at: [all[i * 2], all[i * 2 + 1]] as [number, number], on }));
+  });
   const covers = (p: Patch, [x, y]: [number, number], share: number) => Math.hypot(p.x - x, p.y - y) <= PATCH_M * unitsPerMetre(y) * share;
-  let open = places.filter(at => !out.some(p => covers(p, at, COVERED)));
+  const close = ([x, y]: [number, number], m: number) => { const r = m * unitsPerMetre(y); return visits.filter(({ at }) => Math.abs(at[0] - x) <= r && Math.hypot(at[0] - x, at[1] - y) <= r); };
+  // A hotspot takes the other starts, ends and stops around it along: parking round the corner would point at it
+  const places = new Set<[number, number]>();
+  for (const { at } of visits) if (!out.some(p => covers(p, at, COVERED)) && new Set(close(at, SAME_M).map(v => v.on)).size >= HOT_DAYS)
+    for (const v of close(at, GROUP_M)) places.add(v.at);
+  let open = [...places].filter(at => !out.some(p => covers(p, at, COVERED)));
   // The busiest place first, with everything close to it under one circle: where two circles overlap, a home common to both is easier to find
   const near = (at: [number, number], m: number) => open.filter(o => Math.hypot(o[0] - at[0], o[1] - at[1]) <= m * unitsPerMetre(at[1]));
   const crowd = new Map(open.map(at => [at, near(at, SAME_M).length]));

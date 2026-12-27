@@ -22,16 +22,17 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 | `src/backup.ts`, `src/zip.ts` | Backup: a zip of GPX files plus `heatway.json` with IDs, edits and settings per trip |
 | `src/places.ts`, `src/places.bin` | Naming trips after towns, from a list built into the app (`tools/places.mjs` makes it; GeoNames, CC BY 4.0) |
 | `public/` | Manifest, icons and service worker: offline use and Android sharing |
-| `src/scramble.ts`, `src/share.ts` | Hiding where trips start, end and stop, and the trips a map for others leaves out |
+| `src/scramble.ts`, `src/share.ts` | Hiding the places someone visits often, and the trips a map for others leaves out |
 | `src/map.ts` | The map, its heat layer, the last view and look settings |
 | `src/main.ts` | Screens: trip list, trip panel, import summary, settings, legend |
 
 ## Scrambling
 
-"Share a map" and the privacy view never draw the real trips. Every start, end and shared stop gets a circle with a 1,500 m radius, whose centre is moved at random by up to 1,200 m. Everything recorded inside is dropped, and all streets there are drawn alike instead, or nothing without road data.
+"Share a map" and the privacy view never draw the real trips. Every place where trips start, end or stop for 15 minutes on 3 or more different days gets a circle with a 1,500 m radius, whose centre is moved at random by up to 1,200 m. Everything recorded inside is dropped, and all streets there are drawn alike instead, or nothing without road data.
 
 - A circle is chosen once and kept (`heatway.patches` in the browser's local storage, and in backups). New ones for each share would average out to the real place.
 - The scrambled map has its own layer and is drawn from cut trips only, so nothing real can show while tiles load. It stops at zoom 14 and has no tapping.
+- Other starts and ends show as they are. In a small library that can include the home, so the share screen says when nothing is scrambled.
 - It makes a home hard to find, not impossible: someone with the map still learns the area. `test/scramble.test.ts` plays that person.
 
 Every trip has a permanent ID and an `updatedAt` time, and deleting one leaves its ID and the time in the `deleted` store, so sync could be added later.
