@@ -1,8 +1,9 @@
 import * as maplibregl from 'maplibre-gl';
 import mapWorkerCode from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAX_TILE_ZOOM, TILE, type HeatStyle } from './heat';
+import { MAX_TILE_ZOOM, TILE, touches, type HeatStyle } from './heat';
 import { Pool } from './pool';
+import { patchRadius, type Patch } from './scramble';
 import type { Hit, RoadTile } from './worker';
 import { toLat, toLon, toX, toY, WORLD } from './trip';
 
@@ -14,7 +15,7 @@ export const PALETTES: Record<string, string[]> = {
 };
 /** Stands out from each palette. */
 const FOCUS: Record<string, string> = { Amber: '#1558d6', Green: '#c2255c', Ocean: '#d9480f' };
-export const DEFAULTS = { palette: 'Amber', linePx: 4, groundM: 15, snap: true, placeNames: true };
+export const DEFAULTS = { palette: 'Amber', linePx: 4, groundM: 15, snap: true, placeNames: true, privacy: false };
 const read = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const write = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
 export const settings = { ...DEFAULTS, ...read('heatway.look') };
@@ -54,8 +55,8 @@ maplibregl.addProtocol('basemap', async request => {
 maplibregl.setWorkerUrl(URL.createObjectURL(new Blob([mapWorkerCode], { type: 'text/javascript' })));
 const scale = devicePixelRatio > 1 ? 2 : 1;
 /** The roads to snap to in a tile, or nothing when snapping is off, zoomed out or has no road data. */
-async function roadsFor(z: number, x: number, y: number): Promise<RoadTile | undefined> {
-  if (!settings.snap || heat.empty || z < SNAP_FROM_ZOOM) return;
+async function roadsFor(z: number, x: number, y: number, needed = settings.snap && z >= SNAP_FROM_ZOOM): Promise<RoadTile | undefined> {
+  if (!needed || heat.empty) return;
   const up = Math.max(0, z - roadZoom), [rz, rx, ry] = [z - up, x >> up, y >> up];
   const bytes = await roadTile(rz, rx, ry).catch(() => null);
   if (bytes?.length) return { z: rz, x: rx, y: ry, bytes };
@@ -66,6 +67,21 @@ for (const kind of ['heat', 'focus']) maplibregl.addProtocol(kind, async (reques
   const look = kind === 'heat' ? style() : { ...style(), colours: [FOCUS[settings.palette]] };
   const only = kind === 'heat' ? undefined : focused ?? 'none';
   const image = await pool.run<ImageBitmap | null>({ type: 'tile', z, x, y, scale, style: look, roads: await roadsFor(z, x, y), only }, abort.signal);
+  return { data: image ?? await createImageBitmap(new ImageData(1, 1)) };
+});
+
+// ---- The scrambled map: a layer of its own, so nothing real can show through while tiles load
+export interface SafeView { patches: Patch[]; trips: string[]; heat: boolean }
+const SAFE_ZOOM = 14; // no closer than a town
+const PATCH_FROM_ZOOM = 8; // below this a circle is a few pixels wide
+let safe: SafeView | null = null;
+export const isSafe = () => safe !== null || settings.privacy;
+maplibregl.addProtocol('safe', async (request, abort) => {
+  const [z, x, y] = request.url.split('/').slice(-3).map(Number), view = safe, span = WORLD / 2 ** z;
+  if (!view) return { data: await createImageBitmap(new ImageData(1, 1)) };
+  const colours = PALETTES[settings.palette], look: HeatStyle = view.heat ? style() : { ...style(), colours: [colours[2]], flat: true };
+  const snap = settings.snap && z >= SNAP_FROM_ZOOM, patch = z >= PATCH_FROM_ZOOM && view.patches.some(p => touches(p, patchRadius(p), x * span, y * span, span));
+  const image = await pool.run<ImageBitmap | null>({ type: 'safeTile', z, x, y, scale, style: look, snap, roads: await roadsFor(z, x, y, snap || patch) }, abort.signal);
   return { data: image ?? await createImageBitmap(new ImageData(1, 1)) };
 });
 
@@ -97,10 +113,12 @@ const HEAT_OPACITY = 0.85;
 export const mapReady = loadBaseMap().then(base => {
   base.sources.heat = { type: 'raster', tiles: tiles(), tileSize: TILE, maxzoom: MAX_TILE_ZOOM };
   base.sources.focus = { ...base.sources.heat, tiles: tiles('focus') };
-  const layer = { id: 'heat', type: 'raster', source: 'heat', paint: { 'raster-fade-duration': 0, 'raster-opacity': HEAT_OPACITY } };
+  base.sources.safe = { ...base.sources.heat, tiles: tiles('safe'), maxzoom: SAFE_ZOOM };
+  const layer = { id: 'heat', type: 'raster', source: 'heat', layout: { visibility: isSafe() ? 'none' : 'visible' }, paint: { 'raster-fade-duration': 0, 'raster-opacity': HEAT_OPACITY } };
+  const scrambled = { ...layer, id: 'safe', source: 'safe', layout: { visibility: 'none' } };
   const focus = { id: 'focus', type: 'raster', source: 'focus', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0 } };
   const firstLabel = base.layers.findIndex((l: any) => l.type === 'symbol');
-  base.layers.splice(firstLabel < 0 ? base.layers.length : firstLabel, 0, layer, focus); // below place names
+  base.layers.splice(firstLabel < 0 ? base.layers.length : firstLabel, 0, layer, scrambled, focus); // below place names
   const map = new maplibregl.Map({ container: 'map', style: base, ...(lastView ?? { center: [8, 48] as [number, number], zoom: 3.5 }), maxZoom: 19, dragRotate: false, pitchWithRotate: false, touchPitch: false });
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
@@ -124,8 +142,60 @@ async function loaded() {
   if (!map.getSource('heat')) await map.once('load');
   return map;
 }
+/** Takes the real trips off the map, at once. */
+async function hideReal() {
+  const map = await loaded();
+  for (const layer of ['heat', 'focus']) map.setLayoutProperty(layer, 'visibility', 'none');
+  focused = null; hideSpot();
+}
+let latestSafe = 0;
+/** Shows the scrambled map, or the real one again. Without a view, the privacy view shows no trips until it gets one. */
+export async function showSafe(view: SafeView | null) {
+  const mine = ++latestSafe, map = await loaded();
+  if (view || settings.privacy) await hideReal();
+  if (view) await pool.all({ type: 'safe', patches: view.patches, trips: view.trips });
+  if (mine !== latestSafe) return;
+  safe = view;
+  if (view) {
+    version++;
+    (map.getSource('safe') as maplibregl.RasterTileSource).setTiles(tiles('safe'));
+    map.setMaxZoom(SAFE_ZOOM);
+  } else if (!settings.privacy) {
+    map.setMaxZoom(19);
+    map.setPaintProperty('heat', 'raster-opacity', HEAT_OPACITY);
+    map.setLayoutProperty('heat', 'visibility', 'visible');
+  }
+  map.setLayoutProperty('safe', 'visibility', view ? 'visible' : 'none');
+}
+/** A picture of the scrambled map as it is on screen, with the credits the map data asks for. */
+export async function picture(): Promise<Blob> {
+  // Only the part of the map that the panel leaves free, so nothing goes along unseen
+  const free = () => {
+    const box = map.getContainer().getBoundingClientRect(), panel = document.getElementById('panel')!.getBoundingClientRect();
+    return !panel.width ? { x: 0, w: box.width, h: box.height } : panel.width < box.width - 40 ? { x: panel.right - box.left, w: box.right - panel.right, h: box.height } : { x: 0, w: box.width, h: panel.top - box.top };
+  };
+  const map = await loaded();
+  if (!safe) throw new Error('the map is not scrambled');
+  await new Promise<void>(done => { void map.once('idle', () => done()); map.triggerRepaint(); });
+  return new Promise((ok, no) => {
+    void map.once('render', () => { // only during a render can the map's canvas be read
+      const from = map.getCanvas(), to = document.createElement('canvas'), k = from.width / from.clientWidth, part = free();
+      to.width = Math.round(part.w * k); to.height = Math.round(part.h * k);
+      const c = to.getContext('2d')!, text = 'Heatway · OpenFreeMap © OpenMapTiles · Data from OpenStreetMap', size = Math.min(12 * k, to.width / 34);
+      c.drawImage(from, -Math.round(part.x * k), 0);
+      c.font = `${size}px system-ui, sans-serif`;
+      const w = c.measureText(text).width + size;
+      c.fillStyle = '#ffffffcc'; c.fillRect(to.width - w, to.height - size * 1.8, w, size * 1.8);
+      c.fillStyle = '#241c19'; c.fillText(text, to.width - w + size / 2, to.height - size * 0.6);
+      to.toBlob(b => (b ? ok(b) : no(new Error('the browser could not make the picture'))), 'image/png');
+    });
+    map.triggerRepaint();
+  });
+}
+
 /** Highlights one trip and fades the rest of the heat, or goes back to plain heat (T2). */
 export async function focus(id: string | null) {
+  if (isSafe()) id = null; // one real trip would show what is scrambled
   if (id === focused) return;
   focused = id;
   const map = await loaded();
@@ -140,7 +210,7 @@ export async function onTap(tapped: (ids: string[] | null) => void) {
   const map = await mapReady;
   let latest = 0;
   map.on('click', async e => {
-    if (heat.empty) return;
+    if (heat.empty || isSafe()) return;
     const mine = ++latest, zoom = map.getZoom(), z = Math.max(0, Math.min(MAX_TILE_ZOOM, Math.round(zoom)));
     const { lng, lat } = e.lngLat.wrap(), x = toX(lng), y = toY(lat), span = WORLD / 2 ** z;
     const reach = (matchMedia('(pointer: coarse)').matches ? 14 : 7) * WORLD / (TILE * 2 ** zoom);

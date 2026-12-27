@@ -2,8 +2,9 @@ import { deflateSync } from 'fflate';
 import { crc32, type Packed } from './zip';
 import { parseGpx, writeGpx } from './gpx';
 import { makeTrip, type RawPoints, type Trip } from './trip';
-import { colourise, countTrips, indexTrip, linesIn, lineWidth, TILE, tripsAt, type HeatStyle, type IndexedTrip } from './heat';
-import { readRoads } from './roads';
+import { colourise, countTrips, drawPatches, indexTrip, linesIn, lineWidth, TILE, tripsAt, type HeatStyle, type IndexedTrip } from './heat';
+import { readRoads, STREETS } from './roads';
+import { clipLines, placesOf, type Patch, type Places } from './scramble';
 import { RoadNet, snapLine } from './snap';
 import { WORLD } from './trip';
 
@@ -17,6 +18,10 @@ export type Request =
   | { type: 'pack'; id: number; name: string; planned: boolean; points: RawPoints }
   | { type: 'hide'; id: number; trip: string; hidden: boolean }
   | { type: 'remove'; id: number; trips: string[] }
+  | { type: 'places'; id: number; lines: Int32Array[]; points: RawPoints }
+  /** Which trips the scrambled map shows, and its circles. */
+  | { type: 'safe'; id: number; patches: Patch[]; trips: string[] }
+  | { type: 'safeTile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; snap: boolean; roads?: RoadTile }
   | { type: 'hit'; id: number; x: number; y: number; z: number; reach: number; style: HeatStyle; roads?: RoadTile }
   | { type: 'tile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; roads?: RoadTile; /** Highlight this one trip instead of the heat. */ only?: string };
 export interface Parsed { trips: Trip[]; planned: Trip[] }
@@ -26,10 +31,13 @@ let ctx: OffscreenCanvasRenderingContext2D | null = null;
 
 /** Trips snapped to the roads of recently used road tiles: one entry per road tile, then lines per trip. */
 type Snapped = Map<string, Float64Array[]>;
-const snappedTiles = new Map<string, Snapped>();
+const snappedTiles = new Map<string, Snapped>(), safeSnapped = new Map<string, Snapped>();
+/** Trips with everything inside the circles cut out. The scrambled map is drawn from these alone. */
+const cut = new Map<string, { trip: IndexedTrip; entered: number[] }>();
+let cutBy = '', safeTrips = new Map<string, IndexedTrip>(), safePatches: Patch[] = [];
 const EXTRA_M = 150; // run-up outside the tile, so neighbouring tiles agree where they meet
 
-function snapTile({ z, x, y, bytes }: RoadTile): Snapped {
+function snapTile({ z, x, y, bytes }: RoadTile, trips: Map<string, IndexedTrip>, snappedTiles: Map<string, Snapped>): Snapped {
   const key = `${z}/${x}/${y}`, known = snappedTiles.get(key);
   if (known) { snappedTiles.delete(key); snappedTiles.set(key, known); return known; }
   const span = WORLD / 2 ** z, ox = x * span, oy = y * span;
@@ -65,16 +73,47 @@ async function handle(m: Request): Promise<unknown> {
       const base = m.name.split('/').pop()!.replace(/\.gpx$/i, '');
       return { trips: gpx.tracks.map(t => makeTrip(t, base)), planned: gpx.routes.map(t => makeTrip(t, base, true)) } satisfies Parsed;
     }
-    case 'add': for (const t of m.trips) trips.set(t.id, { ...indexTrip(t.lines), hidden: t.hidden }); snappedTiles.clear(); return null;
+    case 'add': for (const t of m.trips) trips.set(t.id, { ...indexTrip(t.lines), hidden: t.hidden }); snappedTiles.clear(); for (const t of m.trips) cut.delete(t.id); return null;
     case 'pack': {
       const text = new TextEncoder().encode(writeGpx(m.name, m.points, m.planned));
       return { bytes: deflateSync(text, { level: 6 }), size: text.length, crc: crc32(text) } satisfies Packed;
     }
     case 'hide': { const t = trips.get(m.trip); if (t) t.hidden = m.hidden; return null; }
-    case 'remove': for (const id of m.trips) { trips.delete(id); for (const s of snappedTiles.values()) s.delete(id); } return null;
+    case 'remove': for (const id of m.trips) { trips.delete(id); cut.delete(id); safeTrips.delete(id); for (const s of snappedTiles.values()) s.delete(id); } return null;
+    case 'places': return placesOf(m.lines, m.points) satisfies Places;
+    case 'safe': {
+      const by = JSON.stringify(m.patches), entered = new Set<number>();
+      if (by !== cutBy) { cut.clear(); cutBy = by; }
+      safeTrips = new Map(); safeSnapped.clear();
+      for (const id of m.trips) {
+        const trip = trips.get(id);
+        if (!trip) continue;
+        let c = cut.get(id);
+        if (!c) {
+          const { lines, entered } = clipLines([...new Set(trip.levels.at(-1)!.map(c => c.pts))], m.patches);
+          cut.set(id, c = { trip: indexTrip(lines), entered });
+        }
+        safeTrips.set(id, c.trip);
+        for (const i of c.entered) entered.add(i);
+      }
+      safePatches = m.patches.filter((_, i) => entered.has(i)); // a circle no shown trip enters would only point at a place
+      return null;
+    }
+    case 'safeTile': {
+      const px = TILE * m.scale;
+      if (ctx?.canvas.width !== px) ctx = new OffscreenCanvas(px, px).getContext('2d', { willReadFrequently: true });
+      const snapped = m.snap && m.roads ? snapTile(m.roads, safeTrips, safeSnapped) : undefined;
+      const lines = countTrips(ctx!, [...safeTrips.values()], m.z, m.x, m.y, m.scale, m.style, snapped && [...snapped.values()]);
+      const same = m.roads && m.roads.z === m.z ? readRoads(m.roads.bytes, TILE, STREETS) : [];
+      const patches = drawPatches(ctx!, safePatches, same, m.z, m.x, m.y, m.scale, m.style);
+      if (!lines && !patches) return null;
+      const image = ctx!.getImageData(0, 0, px, px);
+      colourise(image.data, m.style.colours);
+      return createImageBitmap(image);
+    }
     case 'hit': {
       const unit = WORLD / (TILE * 2 ** m.z), width = lineWidth(m.z, Math.floor(m.y / (WORLD / 2 ** m.z)), m.style) * unit, r = m.reach + width;
-      const snapped = m.roads && snapTile(m.roads), near: [string, ArrayLike<number>[]][] = [];
+      const snapped = m.roads && snapTile(m.roads, trips, snappedTiles), near: [string, ArrayLike<number>[]][] = [];
       for (const [id, trip] of trips) {
         if (trip.hidden) continue;
         const lines = snapped ? snapped.get(id) : linesIn(trip, m.x - r, m.y - r, m.x + r, m.y + r, m.z);
@@ -86,7 +125,7 @@ async function handle(m: Request): Promise<unknown> {
       const px = TILE * m.scale;
       // Kept on the CPU: every tile is read back, and the arithmetic must be exact
       if (ctx?.canvas.width !== px) ctx = new OffscreenCanvas(px, px).getContext('2d', { willReadFrequently: true });
-      const drawn = [...trips].filter(([id, t]) => (m.only ? id === m.only : !t.hidden)), snapped = m.roads && snapTile(m.roads);
+      const drawn = [...trips].filter(([id, t]) => (m.only ? id === m.only : !t.hidden)), snapped = m.roads && snapTile(m.roads, trips, snappedTiles);
       const count = (style: HeatStyle) => countTrips(ctx!, drawn.map(d => d[1]), m.z, m.x, m.y, m.scale, style, snapped && drawn.flatMap(d => { const l = snapped.get(d[0]); return l ? [l] : []; }))
         ? ctx!.getImageData(0, 0, px, px) : null;
       if (m.only) {

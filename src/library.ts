@@ -1,4 +1,5 @@
 import type { Bounds } from './map';
+import { isPatch, mergePatches, placesOf, type Patch, type Places } from './scramble';
 import type { RawPoints, Trip } from './trip';
 
 export const ACTIVITIES = { motorcycle: 'Motorcycle', cycling: 'Cycling', hiking: 'Hiking', driving: 'Driving', other: 'Other' } as const;
@@ -11,6 +12,8 @@ export interface TripInfo {
   fileName: string; placeName: string | null; handNamed: boolean; activity: Activity; planned: boolean; hidden: boolean;
   start: number | null; end: number | null; distanceKm: number; points: number; bounds: Bounds;
   sourceFile: string; addedAt: number; updatedAt: number;
+  /** Where it begins, ends and stops. Trips saved before scrambling existed get it when a scrambled map is first needed. */
+  places?: Places;
 }
 export class Duplicate extends Error {}
 
@@ -54,13 +57,14 @@ export async function saveTrip(trip: Trip, sourceFile: string, activity: Activit
   const info: TripInfo = {
     id: newId(), fingerprint: trip.fingerprint, name: (usePlace && placeName) || trip.name, fileName: trip.name, placeName, handNamed: false, activity, planned: trip.planned, hidden: false,
     start: time(trip.start), end: time(trip.end), distanceKm: trip.distanceKm, points: trip.points, bounds: trip.bounds,
-    sourceFile, addedAt: now, updatedAt: now,
+    sourceFile, addedAt: now, updatedAt: now, places: placesOf(trip.lines, trip.raw),
   };
   await store(info, trip);
   return info;
 }
 /** Puts back a trip from a backup as it was, with its ID and edit times. */
 export async function restoreTrip(info: TripInfo, trip: Trip) {
+  info.places = placesOf(trip.lines, trip.raw);
   await store(info, trip);
   if (db) await finish(db.transaction('deleted', 'readwrite'), tx => { tx.objectStore('deleted').delete(info.id); });
 }
@@ -110,6 +114,15 @@ const finish = (tx: IDBTransaction, work: (tx: IDBTransaction) => void) => new P
   tx.onabort = () => no(new Error(tx.error?.name === 'QuotaExceededError' ? 'no storage space left' : 'could not be saved'));
   work(tx);
 });
+
+// The circles of the scrambled map. Kept for good, also when their trips are deleted, so every shared map hides the same areas
+let patches: Patch[] | null = null;
+export function keptPatches(): Patch[] {
+  try { const saved = JSON.parse(localStorage.getItem('heatway.patches') ?? 'null'); if (Array.isArray(saved)) return saved.filter(isPatch); } catch { /* the ones in memory */ }
+  return patches ?? [];
+}
+export function keepPatches(all: Patch[]) { patches = all; try { localStorage.setItem('heatway.patches', JSON.stringify(all)); } catch { /* lasts until the page closes */ } }
+export const adoptPatches = (other: Patch[]) => { if (other.length) keepPatches(mergePatches(keptPatches(), other)); };
 
 /** Removes everything this app has saved. */
 export async function deleteEverything() {

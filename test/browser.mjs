@@ -192,6 +192,65 @@ if (!process.env.ONLY_LIBRARY)
   await page.context().close(); await other.context().close();
 }
 
+// ---- The scrambled map, over a plain background
+if (!process.env.ONLY_LIBRARY)
+{
+  const ride = (name, from, to, start) => ({ name: `${name}.gpx`, mimeType: '', buffer: Buffer.from(`<gpx><trk><name>${name}</name><trkseg>${Array.from({ length: 201 }, (_, i) => `<trkpt lat="${from[1] + (to[1] - from[1]) * i / 200}" lon="${from[0] + (to[0] - from[0]) * i / 200}"><time>${new Date(start + i * 60000).toISOString()}</time></trkpt>`).join('')}</trkseg></trk></gpx>`) });
+  const a = [0.1, 48], b = [0.5, 48], c = [0.1, 48.2], d = [0.5, 48.2], old = day => Date.UTC(2025, 0, day, 10), page = await open({ width: 1100, height: 700 }, false);
+  const plain = p => p.locator('#map').screenshot().then(s => Math.min(...pixel(s, 600, 350)) > 230), hex = async p => pixel(await p.locator('#map').screenshot(), 600, 350).map(v => v.toString(16).padStart(2, '0')).join('');
+  const solid = p => p.evaluate(() => { for (const l of ['heat', 'safe']) window.heatwayMap.setPaintProperty(l, 'raster-opacity', 1); });
+  const visible = p => p.evaluate(() => ['heat', 'focus', 'safe'].filter(l => window.heatwayMap.getLayoutProperty(l, 'visibility') !== 'none').join());
+  const see = async (p, at, zoom = 13) => { // puts the place right of the panel, 600 pixels into the map
+    await go(p, [at[0] - (600 - 380) * 360 / 512 / 2 ** zoom, at[1]], zoom);
+  };
+  await add(page, [ride('one', a, b, old(1)), ride('two', a, b, old(2)), ride('three', a, b, old(3)), ride('new', c, d, Date.now() - 86400000)]);
+  await see(page, [0.1002, 48]); check('the real map shows where trips start', !(await plain(page)));
+  await page.click('[data-go=settings]'); await page.check('#privacy'); await page.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(page);
+  check('P7: the privacy view takes the real layers off the map', (await visible(page)) === 'safe', await visible(page));
+  await see(page, [0.1002, 48]); check('P1: the start is gone', await plain(page));
+  await see(page, [0.4998, 48]); check('P1: the end is gone', await plain(page));
+  await see(page, [0.3, 48]); check('S11: three trips and one trip have the same colour', (await hex(page)) === 'ec5a2f', await hex(page));
+  await page.mouse.click(340 + 600, 350); await page.waitForTimeout(300); check('S12: tapping a road lists no trips', await page.isHidden('#panel'));
+  await see(page, [0.3, 48.2]); check('P6: a trip from yesterday is left out', await plain(page));
+  await page.evaluate(() => window.heatwayMap.jumpTo({ zoom: 18 })); check('S12: no closer than zoom 14', (await page.evaluate(() => window.heatwayMap.getZoom())) === 14);
+  const circles = p => p.evaluate(() => localStorage.getItem('heatway.patches')), first = await circles(page);
+  check('P2: one circle for each of the four places', JSON.parse(first).length === 4, first);
+  await page.close();
+  const again = await open(null, false, 1, page.context());
+  await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(again);
+  check('P7: still on after opening again', (await visible(again)) === 'safe' && await again.isVisible('#privacyNote'), await visible(again));
+  await add(again, [ride('four', a, b, old(4))]); await settle(again); await again.waitForTimeout(500);
+  check('P3: another trip between known places adds no circle', (await circles(again)) === first && (await visible(again)) === 'safe');
+  await again.click('#privacyOff'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
+  await go(again, [0.1002, 48], 15); check('turned off, the real map is back', (await visible(again)).startsWith('heat') && (await again.evaluate(() => window.heatwayMap.getZoom())) === 15, await visible(again));
+
+  await again.click('[data-go=trips]'); await again.click('#tools >> text=Share a map');
+  const counted = n => again.waitForFunction(n => document.getElementById('panel').textContent.includes(`${n} on this map.`), n);
+  await counted('4 trips'); check('the preview shows only the scrambled map', (await visible(again)) === 'safe', await visible(again));
+  await again.locator('#panel .tick', { hasText: 'last 7 days' }).click(); await counted('5 trips'); await solid(again);
+  await see(again, [0.3, 48.2]); check('P6: unless asked for', !(await plain(again)));
+  await again.locator('#panel .tick', { hasText: 'last 7 days' }).click(); await counted('4 trips');
+  const heat = again.locator('#panel .tick', { hasText: 'how often' });
+  await heat.click(); check('S11: heat asks first, over the whole screen', await again.isVisible('#heatWarning') && await again.isDisabled('#heatYes') && (await again.locator('#heatWarning').boundingBox()).height === 700);
+  await again.keyboard.press('Escape'); await again.waitForTimeout(100); check('S11: Escape keeps heat off', !(await heat.locator('input').isChecked()));
+  await see(again, [0.3, 48]); check('S11: and the map stays flat', (await hex(again)) === 'ec5a2f', await hex(again));
+  await heat.click(); await again.check('#heatUnderstood'); await again.click('#heatYes'); await counted('4 trips'); await settle(again); await again.waitForTimeout(300);
+  await again.locator('#panel input[type=date]').first().fill('2025-01-03'); await again.locator('#panel input[type=date]').first().blur(); await counted('2 trips');
+  await settle(again); await again.waitForTimeout(400); check('S11: heat shows after the tick, two trips in their own colour', await heat.locator('input').isChecked() && (await hex(again)) === 'fb8440', await hex(again));
+  const [shot] = await Promise.all([again.waitForEvent('download'), again.click('text=Save picture')]);
+  await shot.saveAs('/tmp/picture-test.png'); const png = readFileSync('/tmp/picture-test.png');
+  const pw = png.readUInt32BE(16), panelRight = await again.evaluate(() => document.getElementById('panel').getBoundingClientRect().right - document.getElementById('map').getBoundingClientRect().left);
+  check('S13: the picture holds only the part of the map in view', shot.suggestedFilename() === 'heatway-map.png' && Math.abs(pw - (1100 - await again.evaluate(() => document.getElementById('map').getBoundingClientRect().left) - Math.max(0, panelRight))) <= 1, pw);
+  await again.click('#panel >> text=Close'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
+  await again.click('#tools >> text=Share a map'); await counted('4 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
+  await again.click('#panel >> text=Close');
+  await again.click('[data-go=settings]'); const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#backup')]); await saved.saveAs('/tmp/backup-circles.zip');
+  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#tools >> text=Share a map');
+  await other.waitForFunction(() => document.getElementById('panel').textContent.includes('4 trips on this map.'));
+  check('P3: another device restores the same circles from a backup', (await circles(other)) === first, await circles(other));
+  await page.context().close(); await other.context().close();
+}
+
 // ---- A real library
 if (zip) {
   const page = await open({ width: 1280, height: 800 }, true);

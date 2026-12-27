@@ -91,3 +91,19 @@ legend { padding: 0; }
   nav { grid-area: 1 / 1; grid-template-columns: 1fr 1fr; border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   nav [data-go=map] { display: none; }
 }
+#privacyNote { top: 12px; left: 12px; right: 12px; margin-inline: auto; width: fit-content; padding: 8px 14px; color: var(--ink); }
+#panel:not([hidden]) ~ #privacyNote { display: none; }
+body[data-safe=flat] #legend, body[data-safe] #legend small { display: none; }
+#panel .dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#panel .dates label { font-size: 14px; color: var(--soft); margin-top: 12px; }
+#panel input[type=date] { display: block; width: 100%; margin-top: 4px; font: inherit; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; color: var(--ink); background: #fff; }
+#heatWarning { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; border: 0; padding: 24px; background: #a4161a; color: #fff; overflow-y: auto; }
+#heatWarning[open] { display: grid; place-items: center; }
+#heatWarning > div { max-width: 560px; }
+#heatWarning h2 { display: block; font-size: 30px; line-height: 1.2; }
+#heatWarning p { color: #fff; font-size: 18px; margin-top: 18px; }
+#heatWarning .tick { display: flex; align-items: center; gap: 12px; margin-top: 22px; min-height: 44px; font-size: 17px; }
+#heatWarning button { border-color: #fff; background: transparent; color: #fff; }
+#heatNo { background: #fff !important; color: #a4161a !important; font-weight: 700; }
+@media (max-width: 799px) { #panel.share { max-height: 50%; } }
+#noBaseMap:not([hidden]) ~ #privacyNote { top: 64px; }

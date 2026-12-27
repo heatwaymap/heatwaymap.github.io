@@ -12,6 +12,7 @@
   <div id="legend" class="card" hidden aria-label="Trips per place"></div>
   <div id="panel" class="card" role="region" aria-label="Trip" hidden></div>
   <p id="noBaseMap" class="card" hidden>The background map could not be loaded. Your trips still show.</p>
+  <p id="privacyNote" class="card" hidden>Privacy view: starts and ends are scrambled. <button id="privacyOff" class="link">Turn off</button></p>
   <div id="empty" class="card" hidden><p>See where you've been. Your trips stay on this device.</p><button id="importEmpty" class="primary">Import GPX files</button></div>
 </main>
 <aside>
@@ -37,6 +38,10 @@
     <p>A line uses whichever width is larger. Ground width matters when you zoom in.</p>
     <label class="tick"><input id="snap" type="checkbox"> Snap to roads when zoomed in</label>
     <button id="reset">Back to the defaults</button>
+    <h2>Privacy</h2>
+    <label class="tick"><input id="privacy" type="checkbox"> Privacy view</label>
+    <p>Shows your map as others would see it when you share it, for screenshots or when someone looks at your screen. The area around every start and end is scrambled.</p>
+    <p id="privacyInfo" role="status"></p>
     <h2>Trip names</h2>
     <label class="tick"><input id="placeNames" type="checkbox"> Name trips after the towns where they start and end</label>
     <p>Names you type yourself always stay. Towns are looked up on this device. Town data: <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
@@ -52,6 +57,14 @@
   </section>
 </aside>
 <nav><button data-go="map">Map</button><button data-go="trips">Trips</button><button data-go="settings">Settings</button></nav>
+<dialog id="heatWarning" aria-labelledby="heatTitle">
+  <div>
+    <h2 id="heatTitle">⚠ STOP: heat shows where you go most often</h2>
+    <p>Anyone with this map will see which roads you use again and again. That can reveal your routine, such as your way to work, and point towards your home. Scrambling hides the ends of your trips, not the busy roads between them.</p>
+    <label class="tick"><input id="heatUnderstood" type="checkbox"> I understand that people may work out my routine from this map.</label>
+    <div class="actions"><button id="heatNo" autofocus>Keep heat off</button><button id="heatYes" disabled>Show heat anyway</button></div>
+  </div>
+</dialog>
 <div id="drop" hidden>Drop to import</div>
 <script type="module" src="/src/main.ts"></script>
 </body>
