@@ -22,7 +22,7 @@ button:disabled { opacity: .6; cursor: default; }
 input { accent-color: var(--accent); }
 progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
 #importBox .actions { margin-top: 0; }
-#importBox .actions button { flex: 1; }
+#importBox .actions button { flex: 1; padding: 0 8px; }
 #status:empty, #privacyInfo:empty { margin: 0; }
 #others { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
 #others .tick { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
@@ -34,7 +34,7 @@ progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
 #tripBox > summary::before { content: ''; flex: none; width: 8px; height: 8px; margin: 0 4px; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: -45deg; }
 #tripBox[open] > summary::before { rotate: 45deg; }
 #tripBox > summary h2 { flex: 1; }
-#activityBox { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
+#settings #activityBox { display: flex; align-items: center; gap: 12px; }
 #activity { flex: 1; padding: 0 10px; }
 #summary { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 14px; }
 #summary details { margin-top: 10px; font-size: 14px; }

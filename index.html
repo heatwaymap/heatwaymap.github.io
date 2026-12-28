@@ -19,9 +19,8 @@
   <h1>Heatway</h1>
   <section id="trips" aria-label="Trips">
     <div id="importBox">
-      <div class="actions"><button id="import" class="primary">Import</button><button id="export">Export</button></div>
+      <div class="actions"><button id="import" class="primary">Import GPX</button><button id="export">Export GPX</button></div>
       <input id="file" type="file" multiple accept=".gpx,.zip,application/gpx+xml,application/zip" hidden>
-      <label id="activityBox">New trips are <select id="activity"></select></label>
     </div>
     <p id="status" role="status"></p>
     <progress id="progress" max="1" value="0" hidden></progress>
@@ -46,7 +45,9 @@
     <p>A line uses whichever width is larger. Ground width matters when you zoom in.</p>
     <label class="tick"><input id="snap" type="checkbox"> Snap to roads when zoomed in</label>
     <button id="reset">Back to the defaults</button>
-    <h2>Trip names</h2>
+    <h2>Trips</h2>
+    <label id="activityBox">Trip type <select id="activity"></select></label>
+    <p>Used for every trip you import. You can change the type of a single trip when you open it.</p>
     <label class="tick"><input id="placeNames" type="checkbox"> Name trips after the towns where they start and end</label>
     <p>Names you type yourself always stay. Towns are looked up on this device. Town data: <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
     <h2>Storage</h2>

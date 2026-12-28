@@ -154,7 +154,7 @@ async function openDetail(id: string, road?: string[]) {
   const ask = () => remove.replaceChildren(...confirmDelete([t], () => remove.replaceChildren(el('button', { onclick: ask }, 'Delete trip'))));
   remove.append(el('button', { onclick: ask }, 'Delete trip'));
   fill('Trip', road ? () => openRoad(road) : null,
-    el('label', {}, 'Name', name), el('label', {}, 'Activity', activity),
+    el('label', {}, 'Name', name), el('label', {}, 'Trip type', activity),
     el('dl', {}, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])),
     el('label', { className: 'tick' }, shown, 'Show in the heatmap'), remove);
   void focus(id);

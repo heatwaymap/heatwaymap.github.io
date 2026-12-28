@@ -82,7 +82,7 @@ if (!process.env.ONLY_LIBRARY)
   const page = await open({ width: 1100, height: 700 }, false);
   await page.evaluate(() => document.getElementById('placeNames').click()); // these checks go by the names in the files
   check('empty map offers one import button', await page.isVisible('#importEmpty'));
-  await page.selectOption('#activity', 'cycling');
+  await page.click('[data-go=settings]'); await page.selectOption('#activity', 'cycling'); await page.click('[data-go=trips]');
   await add(page, [...good, file('undated.gpx', track('No times', 51.5)), file('broken.gpx', '<trk>'), file('plan.gpx', '<rte><name>My plan</name><rtept lat="50" lon="1"/><rtept lat="50.5" lon="1"/></rte>'), { ...good[0], name: 'again.gpx' }]);
   let s = await summary(page);
   check('I7: 9 good and 1 broken adds 9 and names the broken file', s[0] === '9 trips added' && s.some(x => x.startsWith('broken.gpx: ')), s);
@@ -97,7 +97,7 @@ if (!process.env.ONLY_LIBRARY)
   await page.waitForFunction(() => !document.getElementById('import').disabled);
   l = await list(); check('I4: planned route imported anyway', l.includes('My plan') && (await page.textContent('#list')).includes('Planned'), l);
   await go(page, [0.5, 50.35], 9.5); await page.waitForTimeout(300);
-  await page.click('[data-go=settings]'); await page.check('input[value=Green]'); await page.waitForTimeout(300);
+  await page.click('[data-go=settings]'); await page.check('input[value=Green]'); await page.selectOption('#activity', 'hiking'); await page.waitForTimeout(300);
   await page.close();
   const again = await open(null, false, 1, page.context());
   l = await again.evaluate(() => [...document.querySelectorAll('#list b')].map(e => e.textContent));
@@ -113,6 +113,8 @@ if (!process.env.ONLY_LIBRARY)
   check('I6: copies found after a reload', s[0] === '0 trips added' && s[1] === '8 exact copies skipped', s);
   const db = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points']); const a = t.objectStore('trips').getAll(), b = t.objectStore('points').getAll(); t.oncomplete = () => r({ trip: a.result.find(x => x.name === 'Trip 0'), ids: new Set(a.result.map(x => x.id)).size, points: b.result.length, n: b.result[0].lon.length }); }; }));
   check('each trip has an ID, end time and full points', db.ids === 10 && db.points === 10 && db.trip.end - db.trip.start === 120000 && db.trip.sourceFile === 'good0.gpx' && db.trip.updatedAt > 0, JSON.stringify(db));
+  await add(again, [{ name: 'typed.gpx', mimeType: '', buffer: Buffer.from('<gpx><trk><name>Typed</name><trkseg>' + Array.from({ length: 30 }, (_, i) => `<trkpt lat="51" lon="${3 + i / 500}"><time>${new Date(Date.UTC(2024, 0, 1, 10, i)).toISOString()}</time></trkpt>`).join('') + '</trkseg></trk></gpx>') }]);
+  const typed = await again.locator('#list li').allTextContents(); check('the trip type in Settings is kept and used for new trips only', typed.filter(t => t.includes('Hiking')).length === 1, typed);
   await page.context().close();
 }
 
