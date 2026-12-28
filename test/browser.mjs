@@ -92,7 +92,7 @@ if (!process.env.ONLY_LIBRARY)
   let l = await list();
   check('T1: newest first, undated last', l.join() === '2025,Trip 5,Trip 2,2024,Trip 7,Trip 4,Trip 1,2023,Trip 6,Trip 3,Trip 0,Undated,No times', l.join());
   const row = await page.locator('#list li').first().innerText();
-  check('T1: name, date, distance, activity', /^Trip 5\s+5 Jun · 0\.2 km · Cycling$/.test(row), row);
+  check('T1: name, date, distance', /^Trip 5\s+5 Jun · 0\.2 km$/.test(row), row);
   await page.click('text=Import anyway'); await page.waitForFunction(() => document.querySelector('#summary h2')?.textContent === '1 trip added');
   await page.waitForFunction(() => !document.getElementById('import').disabled);
   l = await list(); check('I4: planned route imported anyway', l.includes('My plan') && (await page.textContent('#list')).includes('Planned'), l);
@@ -114,7 +114,8 @@ if (!process.env.ONLY_LIBRARY)
   const db = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points']); const a = t.objectStore('trips').getAll(), b = t.objectStore('points').getAll(); t.oncomplete = () => r({ trip: a.result.find(x => x.name === 'Trip 0'), ids: new Set(a.result.map(x => x.id)).size, points: b.result.length, n: b.result[0].lon.length }); }; }));
   check('each trip has an ID, end time and full points', db.ids === 10 && db.points === 10 && db.trip.end - db.trip.start === 120000 && db.trip.sourceFile === 'good0.gpx' && db.trip.updatedAt > 0, JSON.stringify(db));
   await add(again, [{ name: 'typed.gpx', mimeType: '', buffer: Buffer.from('<gpx><trk><name>Typed</name><trkseg>' + Array.from({ length: 30 }, (_, i) => `<trkpt lat="51" lon="${3 + i / 500}"><time>${new Date(Date.UTC(2024, 0, 1, 10, i)).toISOString()}</time></trkpt>`).join('') + '</trkseg></trk></gpx>') }]);
-  const typed = await again.locator('#list li').allTextContents(); check('the trip type in Settings is kept and used for new trips only', typed.filter(t => t.includes('Hiking')).length === 1, typed);
+  const types = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { e.target.result.transaction('trips').objectStore('trips').getAll().onsuccess = q => r(q.target.result.map(t => t.activity)); }; }));
+  check('the trip type in Settings is kept and used for new trips only', types.length === 11 && types.filter(t => t === 'hiking').length === 1, types);
   await page.context().close();
 }
 
@@ -143,11 +144,12 @@ if (!process.env.ONLY_LIBRARY)
   await page.click('#panel >> text=Back');
   check('T3: a hidden trip leaves the road', (await rows()).join() === 'Three,One', await rows());
   const text = await page.locator('#list li', { hasText: 'Second' }).innerText();
-  check('T3: and stays in the list with its edits', text.includes('Hiking') && text.includes('Hidden'), text);
+  check('T3: and stays in the list with its edits', text.includes('Hidden') && !text.includes('Hiking'), text);
   await page.close();
   const again = await open(null, false, 1, page.context());
   const kept = await again.locator('#list li', { hasText: 'Second' }).textContent(); // innerText is empty until the unfolded list is painted
-  check('T3: edits are kept after closing', kept.includes('Hiking') && kept.includes('Hidden'), kept);
+  await again.locator('#list button', { hasText: 'Second' }).click(); const type = await again.inputValue('#panel select'); await again.click('#panel >> text=Close');
+  check('T3: edits are kept after closing', type === 'hiking' && kept.includes('Hidden'), [type, kept]);
   await go(again, [0.11, 48], 14); await again.evaluate(() => window.heatwayMap.setPaintProperty('heat', 'raster-opacity', 1)); await settle(again);
   c = pixel(await again.locator('#map').screenshot(), 500, 350); check('T3: heat counts 2 of the 3', c.join() === '251,132,64', c);
   await again.click('text=Select trips'); await again.locator('.pick', { hasText: 'One' }).click(); await again.locator('.pick', { hasText: 'Three' }).click();

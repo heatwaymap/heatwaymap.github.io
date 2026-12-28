@@ -39,7 +39,7 @@ async function showOnMap(bounds: Bounds[]) { if (!wide.matches) go('map'); await
 
 // ---- Trip rows, shared by the list and the tapped road
 const details = (t: TripInfo, date: Intl.DateTimeFormat) =>
-  [t.start === null ? 'Undated' : date.format(t.start), km(t.distanceKm), ACTIVITIES[t.activity], ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
+  [t.start === null ? 'Undated' : date.format(t.start), km(t.distanceKm), ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
 const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('b', {}, t.name), el('span', {}, details(t, date))];
 
 // ---- Panel over the map: a tapped road (M3) or one trip (T2-T4)
