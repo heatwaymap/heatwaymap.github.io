@@ -44,14 +44,15 @@ progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .group { margin-top: 20px; content-visibility: auto; contain-intrinsic-size: auto 600px; }
 .rows { list-style: none; margin: 6px 0 0; padding: 0; }
-.rows li button { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 9px 4px; }
+.rows li button { display: flex; gap: 12px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 9px 0 9px 4px; }
+.rows li div { flex: 1; }
 .rows li button:hover { background: #fbf4ef; }
 .rows li :is(b, span) { display: block; overflow-wrap: anywhere; }
 .rows li b { font-weight: 600; }
 .rows li span { font-size: 13.5px; color: var(--soft); }
-
+.rows li .far { flex: none; align-self: center; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .off { opacity: .6; }
-.pick { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+.pick { display: flex; align-items: center; gap: 12px; padding: 9px 0 9px 4px; border-top: 1px solid var(--line); cursor: pointer; }
 input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none; }
 #tools { margin-top: 4px; }
 #tools .actions { margin-top: 0; }

@@ -39,8 +39,8 @@ async function showOnMap(bounds: Bounds[]) { if (!wide.matches) go('map'); await
 
 // ---- Trip rows, shared by the list and the tapped road
 const details = (t: TripInfo, date: Intl.DateTimeFormat) =>
-  [t.start === null ? 'Undated' : date.format(t.start), km(t.distanceKm), ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
-const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('b', {}, t.name), el('span', {}, details(t, date))];
+  [t.start === null ? 'Undated' : date.format(t.start), ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
+const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('div', {}, el('b', {}, t.name), el('span', {}, details(t, date))), el('span', { className: 'far' }, km(t.distanceKm))];
 
 // ---- Panel over the map: a tapped road (M3) or one trip (T2-T4)
 const panel = $('panel');
@@ -203,7 +203,7 @@ function showTools() {
 function row(t: TripInfo) {
   if (!selected) return el('li', { className: t.hidden ? 'off' : '' }, el('button', { onclick: () => void openDetail(t.id) }, ...label(t, day)));
   const box = el('input', { type: 'checkbox', checked: selected.has(t.id), onchange: () => { if (box.checked) selected!.add(t.id); else selected!.delete(t.id); showTools(); } }) as HTMLInputElement;
-  return el('li', {}, el('label', { className: 'pick' }, box, el('div', {}, ...label(t, day))));
+  return el('li', {}, el('label', { className: 'pick' }, box, ...label(t, day)));
 }
 
 // ---- Trip list (T1)

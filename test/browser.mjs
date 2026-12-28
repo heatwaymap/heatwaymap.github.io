@@ -92,7 +92,7 @@ if (!process.env.ONLY_LIBRARY)
   let l = await list();
   check('T1: newest first, undated last', l.join() === '2025,Trip 5,Trip 2,2024,Trip 7,Trip 4,Trip 1,2023,Trip 6,Trip 3,Trip 0,Undated,No times', l.join());
   const row = await page.locator('#list li').first().innerText();
-  check('T1: name, date, distance', /^Trip 5\s+5 Jun · 0\.2 km$/.test(row), row);
+  check('T1: name, date, distance', /^Trip 5\s+5 Jun\s+0\.2 km$/.test(row), row);
   await page.click('text=Import anyway'); await page.waitForFunction(() => document.querySelector('#summary h2')?.textContent === '1 trip added');
   await page.waitForFunction(() => !document.getElementById('import').disabled);
   l = await list(); check('I4: planned route imported anyway', l.includes('My plan') && (await page.textContent('#list')).includes('Planned'), l);
