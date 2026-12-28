@@ -13,13 +13,14 @@
   <div id="panel" class="card" role="region" aria-label="Trip" hidden></div>
   <p id="noBaseMap" class="card" hidden>The background map could not be loaded. Your trips still show.</p>
   <p id="privacyNote" class="card" hidden>Privacy view: places you visit often are scrambled. <button id="privacyOff" class="link">Turn off</button></p>
-  <div id="empty" class="card" hidden><p>See where you've been. Your trips stay on this device.</p><button id="importEmpty" class="primary">Import GPX files</button></div>
+  <div id="empty" class="card" hidden><p>See where you've been. Your trips stay on this device.</p><button id="importEmpty" class="primary">Import GPX files or a zip</button></div>
 </main>
 <aside>
   <h1>Heatway</h1>
   <section id="trips" aria-label="Trips">
     <div id="importBox">
       <div class="actions"><button id="import" class="primary">Import GPX</button><button id="export">Export GPX</button></div>
+      <p>Import takes GPX files or a zip of them.</p>
       <input id="file" type="file" multiple accept=".gpx,.zip,application/gpx+xml,application/zip" hidden>
     </div>
     <p id="status" role="status"></p>

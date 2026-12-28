@@ -219,7 +219,7 @@ function showTrips() {
     el('ul', { className: 'rows' }, ...rows.map(row)))));
   showTools();
   $('tripCount').textContent = `${plural(trips.length, 'trip')} · ${km(trips.reduce((s, t) => s + t.distanceKm, 0))}`;
-  $('status').textContent = trips.length ? '' : 'Import GPX files or a zip of them, or drop them anywhere. A zip exported from Heatway brings back its trips and your edits.';
+  $('status').textContent = trips.length ? '' : 'You can also drop them anywhere on this page. A zip exported from Heatway brings back its trips and your edits.';
   $('others').hidden = $('tripBox').hidden = !trips.length;
   $('legend').hidden = !trips.length;
   fitExport();
