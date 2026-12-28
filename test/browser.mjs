@@ -18,7 +18,7 @@ const add = async (page, files) => { await page.evaluate(() => { document.getEle
 const summary = page => page.evaluate(() => [...document.querySelectorAll('#summary h2, #summary summary, #summary li')].map(e => e.textContent));
 
 async function open(size, base, dpr = 1, ctx = null, url = page0) {
-  ctx ??= await browser.newContext({ viewport: size, deviceScaleFactor: dpr });
+  ctx ??= await browser.newContext({ locale: 'en-IE', timezoneId: 'Europe/Dublin', viewport: size, deviceScaleFactor: dpr });
   const page = await ctx.newPage();
   page.on('pageerror', e => { console.log('PAGE ERROR', e.message); process.exitCode = 1; });
   page.on('console', m => m.type() === 'error' && console.log('console:', m.text().slice(0, 200)));
@@ -34,6 +34,8 @@ async function open(size, base, dpr = 1, ctx = null, url = page0) {
   await page.goto(url);
   await ready(page);
   await page.waitForFunction(() => window.heatwayMap?.loaded(), null, { timeout: 15000 });
+  // The trip list starts folded. Most checks look inside it, so open it here
+  page.startedFolded = await page.evaluate(() => { const box = document.getElementById('tripBox'), folded = !box.open; box.open = true; return folded; });
   return page;
 }
 const settle = page => page.evaluate(() => new Promise(r => { const m = window.heatwayMap; m.once('idle', r); m.triggerRepaint(); }));
@@ -80,7 +82,7 @@ if (!process.env.ONLY_LIBRARY)
   const page = await open({ width: 1100, height: 700 }, false);
   await page.evaluate(() => document.getElementById('placeNames').click()); // these checks go by the names in the files
   check('empty map offers one import button', await page.isVisible('#importEmpty'));
-  await page.selectOption('#activity', 'cycling');
+  await page.click('[data-go=settings]'); await page.selectOption('#activity', 'cycling'); await page.click('[data-go=trips]');
   await add(page, [...good, file('undated.gpx', track('No times', 51.5)), file('broken.gpx', '<trk>'), file('plan.gpx', '<rte><name>My plan</name><rtept lat="50" lon="1"/><rtept lat="50.5" lon="1"/></rte>'), { ...good[0], name: 'again.gpx' }]);
   let s = await summary(page);
   check('I7: 9 good and 1 broken adds 9 and names the broken file', s[0] === '9 trips added' && s.some(x => x.startsWith('broken.gpx: ')), s);
@@ -90,18 +92,19 @@ if (!process.env.ONLY_LIBRARY)
   let l = await list();
   check('T1: newest first, undated last', l.join() === '2025,Trip 5,Trip 2,2024,Trip 7,Trip 4,Trip 1,2023,Trip 6,Trip 3,Trip 0,Undated,No times', l.join());
   const row = await page.locator('#list li').first().innerText();
-  check('T1: name, date, distance, activity', /^Trip 5\s+5 Jun · 0\.2 km · Cycling$/.test(row), row);
+  check('T1: name, date, distance', /^Trip 5\s+5 Jun\s+0\.2 km$/.test(row), row);
   await page.click('text=Import anyway'); await page.waitForFunction(() => document.querySelector('#summary h2')?.textContent === '1 trip added');
   await page.waitForFunction(() => !document.getElementById('import').disabled);
   l = await list(); check('I4: planned route imported anyway', l.includes('My plan') && (await page.textContent('#list')).includes('Planned'), l);
   await go(page, [0.5, 50.35], 9.5); await page.waitForTimeout(300);
-  await page.click('[data-go=settings]'); await page.check('input[value=Green]'); await page.waitForTimeout(300);
+  await page.click('[data-go=settings]'); await page.check('input[value=Green]'); await page.selectOption('#activity', 'hiking'); await page.waitForTimeout(300);
   await page.close();
   const again = await open(null, false, 1, page.context());
   l = await again.evaluate(() => [...document.querySelectorAll('#list b')].map(e => e.textContent));
   check('trips kept after closing the page', l.length === 10, l);
   const v = await again.evaluate(() => { const m = window.heatwayMap, c = m.getCenter(); return [c.lng, c.lat, m.getZoom()]; });
   check('M4: opens on the last view', Math.abs(v[0] - 0.5) < 1e-4 && Math.abs(v[1] - 50.35) < 1e-4 && v[2] === 9.5, v);
+  check('T1: the trip list starts folded, with its count in view', again.startedFolded && (await again.textContent('#tripCount')).startsWith('10 trips'), await again.textContent('#tripCount'));
   check('look settings kept', await again.isChecked('input[value=Green]'));
   await go(again, [0, 50.001], 15);
   const c = pixel(await again.locator('#map').screenshot(), 380, 350);
@@ -110,6 +113,9 @@ if (!process.env.ONLY_LIBRARY)
   check('I6: copies found after a reload', s[0] === '0 trips added' && s[1] === '8 exact copies skipped', s);
   const db = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points']); const a = t.objectStore('trips').getAll(), b = t.objectStore('points').getAll(); t.oncomplete = () => r({ trip: a.result.find(x => x.name === 'Trip 0'), ids: new Set(a.result.map(x => x.id)).size, points: b.result.length, n: b.result[0].lon.length }); }; }));
   check('each trip has an ID, end time and full points', db.ids === 10 && db.points === 10 && db.trip.end - db.trip.start === 120000 && db.trip.sourceFile === 'good0.gpx' && db.trip.updatedAt > 0, JSON.stringify(db));
+  await add(again, [{ name: 'typed.gpx', mimeType: '', buffer: Buffer.from('<gpx><trk><name>Typed</name><trkseg>' + Array.from({ length: 30 }, (_, i) => `<trkpt lat="51" lon="${3 + i / 500}"><time>${new Date(Date.UTC(2024, 0, 1, 10, i)).toISOString()}</time></trkpt>`).join('') + '</trkseg></trk></gpx>') }]);
+  const types = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { e.target.result.transaction('trips').objectStore('trips').getAll().onsuccess = q => r(q.target.result.map(t => t.activity)); }; }));
+  check('the trip type in Settings is kept and used for new trips only', types.length === 11 && types.filter(t => t === 'hiking').length === 1, types);
   await page.context().close();
 }
 
@@ -130,6 +136,9 @@ if (!process.env.ONLY_LIBRARY)
   await tap(); await page.click('#panel >> text=Two'); await settle(page); await page.waitForTimeout(500);
   const facts = await page.locator('#panel dd').allTextContents();
   check('T2: distance, duration and source file', facts[1] === '1.5 km' && facts[2] === '1 h 20 min' && facts[3] === 'Two.gpx', facts);
+  await page.click('[data-go=settings]'); const km = await page.isChecked('input[value=km]'); await page.check('input[value=mi]');
+  const miles = await page.locator('#panel dd').nth(1).textContent(), total = await page.textContent('#tripCount');
+  check('distances switch to miles everywhere at once', km && miles === '0.9 mi' && total.endsWith(' mi'), [km, miles, total]); await page.click('[data-go=trips]');
   await go(page, [0.11, 48], 14); await page.waitForTimeout(400);
   let c = await colour(); check('T2: the trip is highlighted', c.join() === '21,88,214', c);
   await page.fill('#panel input[type=text]', 'Second'); await page.selectOption('#panel select', 'hiking');
@@ -138,11 +147,15 @@ if (!process.env.ONLY_LIBRARY)
   await page.click('#panel >> text=Back');
   check('T3: a hidden trip leaves the road', (await rows()).join() === 'Three,One', await rows());
   const text = await page.locator('#list li', { hasText: 'Second' }).innerText();
-  check('T3: and stays in the list with its edits', text.includes('Hiking') && text.includes('Hidden'), text);
+  check('T3: and stays in the list with its edits', text.includes('Hidden') && !text.includes('Hiking'), text);
   await page.close();
   const again = await open(null, false, 1, page.context());
-  const kept = await again.locator('#list li', { hasText: 'Second' }).innerText();
-  check('T3: edits are kept after closing', kept.includes('Hiking') && kept.includes('Hidden'), kept);
+  const kept = await again.locator('#list li', { hasText: 'Second' }).textContent(); // innerText is empty until the unfolded list is painted
+  await again.locator('#list button', { hasText: 'Second' }).click(); const type = await again.inputValue('#panel select'); await again.click('#panel >> text=Close');
+  check('T3: edits are kept after closing', type === 'hiking' && kept.includes('Hidden'), [type, kept]);
+  check('and so is the choice of miles', (await again.textContent('#tripCount')).endsWith(' mi'));
+  const uk = await browser.newContext({ locale: 'en-GB', timezoneId: 'Europe/London', viewport: { width: 900, height: 600 } }), fresh = await open(null, false, 1, uk);
+  check('a browser in the UK starts with miles', await fresh.isChecked('input[value=mi]')); await uk.close();
   await go(again, [0.11, 48], 14); await again.evaluate(() => window.heatwayMap.setPaintProperty('heat', 'raster-opacity', 1)); await settle(again);
   c = pixel(await again.locator('#map').screenshot(), 500, 350); check('T3: heat counts 2 of the 3', c.join() === '251,132,64', c);
   await again.click('text=Select trips'); await again.locator('.pick', { hasText: 'One' }).click(); await again.locator('.pick', { hasText: 'Three' }).click();
@@ -172,9 +185,13 @@ if (!process.env.ONLY_LIBRARY)
   await page.click('#panel >> text=Close'); await page.click('[data-go=settings]');
   await page.click('#placeNames'); await page.waitForTimeout(300); check('switched off, file names return and typed names stay', (await names(page)) === 'c,My ride <&>,a', await names(page));
   await page.click('#placeNames'); await page.waitForTimeout(200);
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#backup')]);
+  await page.click('[data-go=trips]');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   await download.saveAs('/tmp/backup-test.zip');
-  check('the backup is noted', (await page.textContent('#backupInfo')).includes('Nothing has been added'), await page.textContent('#backupInfo'));
+  await page.waitForFunction(() => !document.getElementById('export').disabled);
+  check('D2: the export says how to bring everything back', (await page.textContent('#status')).startsWith('Exported 3 trips'), await page.textContent('#status'));
+  await page.click('[data-go=settings]'); await page.waitForTimeout(300);
+  check('D2: Settings tell when it was', (await page.textContent('#storage')).includes('Nothing has been added'), await page.textContent('#storage'));
   const all = p => p.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points', 'lines']); const [a, b, c] = ['trips', 'points', 'lines'].map(s => t.objectStore(s).getAll()); t.oncomplete = () => r(JSON.stringify([a.result, b.result.map(x => [...x.lon, ...x.lat, ...x.time, ...x.segments]), c.result.map(l => l.map(x => x.length))])); }; }));
   const other = await open({ width: 1100, height: 700 }, false);
   await add(other, '/tmp/backup-test.zip');
@@ -184,9 +201,9 @@ if (!process.env.ONLY_LIBRARY)
   await other.locator('#list button', { hasText: 'My ride' }).click(); await other.fill('#panel input[type=text]', ''); await other.press('#panel input[type=text]', 'Enter'); await other.click('#panel .tick'); await other.waitForTimeout(200);
   check('clearing a typed name brings the town name back', !(await names(other)).includes('My ride'), await names(other));
   await add(other, '/tmp/backup-test.zip'); check('an older backup does not undo later edits', !(await names(other)).includes('My ride') && (await summary(other))[1] === '3 exact copies skipped', await summary(other));
-  const [d2] = await Promise.all([other.waitForEvent('download'), (async () => { await other.click('[data-go=settings]'); await other.click('#backup'); })()]);
+  const [d2] = await Promise.all([other.waitForEvent('download'), other.click('#export')]);
   await d2.saveAs('/tmp/backup-test2.zip'); await page.click('[data-go=trips]'); await add(page, '/tmp/backup-test2.zip');
-  check('a newer backup brings its edits', (await summary(page))[1] === '1 trip updated from the backup' && !(await names(page)).includes('My ride'), await summary(page));
+  check('a newer backup brings its edits', (await summary(page))[1] === '1 trip updated from an export' && !(await names(page)).includes('My ride'), await summary(page));
   await page.click('[data-go=settings]'); await page.click('text=Delete all data'); await page.click('text=Delete everything'); await page.waitForSelector('#empty:not([hidden])');
   check('delete all data leaves nothing', (await all(page)) === '[[],[],[]]');
   await page.context().close(); await other.context().close();
@@ -205,7 +222,7 @@ if (!process.env.ONLY_LIBRARY)
   };
   await add(page, [ride('one', a, b, old(1)), ride('two', a, b, old(2)), ride('three', a, b, old(3)), ride('new', c, d, Date.now() - 86400000)]);
   await see(page, [0.1002, 48]); check('the real map shows where trips start', !(await plain(page)));
-  await page.click('[data-go=settings]'); await page.check('#privacy'); await page.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(page);
+  await page.check('#privacy'); await page.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(page);
   check('P7: the privacy view takes the real layers off the map', (await visible(page)) === 'safe', await visible(page));
   await see(page, [0.1002, 48]); check('P1: the start is gone', await plain(page));
   await see(page, [0.4998, 48]); check('P1: the end is gone', await plain(page));
@@ -225,7 +242,7 @@ if (!process.env.ONLY_LIBRARY)
   await again.click('#privacyOff'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
   await go(again, [0.1002, 48], 15); check('turned off, the real map is back', (await visible(again)).startsWith('heat') && (await again.evaluate(() => window.heatwayMap.getZoom())) === 15, await visible(again));
 
-  await again.click('[data-go=trips]'); await again.click('#tools >> text=Share a map');
+  await again.click('#share');
   const counted = n => again.waitForFunction(n => document.getElementById('panel').textContent.includes(`${n} on this map. 2 places you visit often are scrambled.`), n);
   await counted('7 trips'); check('the preview shows only the scrambled map', (await visible(again)) === 'safe', await visible(again));
   check('only the whole map can be shared', (await again.locator('#panel input').count()) === 1); await solid(again);
@@ -241,10 +258,10 @@ if (!process.env.ONLY_LIBRARY)
   const pw = png.readUInt32BE(16), panelRight = await again.evaluate(() => document.getElementById('panel').getBoundingClientRect().right - document.getElementById('map').getBoundingClientRect().left);
   check('S13: the picture holds only the part of the map in view', shot.suggestedFilename() === 'heatway-map.png' && Math.abs(pw - (1100 - await again.evaluate(() => document.getElementById('map').getBoundingClientRect().left) - Math.max(0, panelRight))) <= 1, pw);
   await again.click('#panel >> text=Close'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
-  await again.click('#tools >> text=Share a map'); await counted('7 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
+  await again.click('#share'); await counted('7 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
   await again.click('#panel >> text=Close');
-  await again.click('[data-go=settings]'); const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#backup')]); await saved.saveAs('/tmp/backup-circles.zip');
-  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#tools >> text=Share a map');
+  const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#export')]); await saved.saveAs('/tmp/backup-circles.zip');
+  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#share');
   await other.waitForFunction(() => document.getElementById('panel').textContent.includes('7 trips on this map.'));
   check('P3: another device restores the same areas from a backup', (await circles(other)) === first, await circles(other));
   await page.context().close(); await other.context().close();

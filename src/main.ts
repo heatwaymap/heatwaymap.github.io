@@ -8,6 +8,7 @@ import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, picture, po
 import { nameByPlaces } from './places';
 import { sharedTrips } from './share';
 import { addPatches, type Places } from './scramble';
+import { detectUnits, distance, type Units } from './units';
 import type { Drawable } from './worker';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,7 +20,9 @@ const el = (tag: string, props: Props = {}, ...children: (Node | string)[]) => {
 };
 const number = (n: number) => Math.round(n).toLocaleString('en-GB');
 const plural = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
-const km = (n: number) => `${n < 10 ? n.toFixed(1) : number(n)} km`;
+const units = () => settings.units || detectUnits();
+/** A distance that follows the switch in Settings. */
+const far = (km: number) => { const e = el('span', {}, distance(km, units())); e.dataset.km = String(km); return e; };
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
 let trips: TripInfo[] = [];
@@ -39,8 +42,8 @@ async function showOnMap(bounds: Bounds[]) { if (!wide.matches) go('map'); await
 
 // ---- Trip rows, shared by the list and the tapped road
 const details = (t: TripInfo, date: Intl.DateTimeFormat) =>
-  [t.start === null ? 'Undated' : date.format(t.start), km(t.distanceKm), ACTIVITIES[t.activity], ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
-const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('b', {}, t.name), el('span', {}, details(t, date))];
+  [t.start === null ? 'Undated' : date.format(t.start), ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
+const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('div', {}, el('b', {}, t.name), el('span', {}, details(t, date))), far(t.distanceKm)];
 
 // ---- Panel over the map: a tapped road (M3) or one trip (T2-T4)
 const panel = $('panel');
@@ -148,13 +151,13 @@ async function openDetail(id: string, road?: string[]) {
   const activity = el('select', { onchange: () => void edit(id, { activity: activity.value as Activity }) }, ...Object.entries(ACTIVITIES).map(([value, text]) => el('option', { value }, text))) as HTMLSelectElement;
   activity.value = t.activity;
   const shown = el('input', { type: 'checkbox', checked: !t.hidden, onchange: () => void edit(id, { hidden: !shown.checked }) }) as HTMLInputElement;
-  const facts: [string, string][] = [['Start', t.start === null ? 'Undated' : moment.format(t.start)], ['Distance', km(t.distanceKm)],
+  const facts: [string, string | Node][] = [['Start', t.start === null ? 'Undated' : moment.format(t.start)], ['Distance', far(t.distanceKm)],
     ['Duration', t.start === null || t.end === null ? 'Unknown' : duration(t.end - t.start)], ['Source file', t.sourceFile], ...(t.fileName !== t.name && t.fileName !== t.sourceFile.replace(/\.gpx$/i, '') ? [['Name in file', t.fileName] as [string, string]] : [])];
   const remove = el('div', { className: 'remove' });
   const ask = () => remove.replaceChildren(...confirmDelete([t], () => remove.replaceChildren(el('button', { onclick: ask }, 'Delete trip'))));
   remove.append(el('button', { onclick: ask }, 'Delete trip'));
   fill('Trip', road ? () => openRoad(road) : null,
-    el('label', {}, 'Name', name), el('label', {}, 'Activity', activity),
+    el('label', {}, 'Name', name), el('label', {}, 'Trip type', activity),
     el('dl', {}, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])),
     el('label', { className: 'tick' }, shown, 'Show in the heatmap'), remove);
   void focus(id);
@@ -193,8 +196,7 @@ void onTap(ids => { if (ids) openRoad(ids); else closePanel(); });
 let selected: Set<string> | null = null;
 function showTools() {
   const box = $('tools');
-  box.hidden = !trips.length;
-  if (!selected) return box.replaceChildren(el('div', { className: 'actions' }, el('button', { onclick: () => void openShare() }, 'Share a map'), el('button', { onclick: () => { selected = new Set(); showTrips(); } }, 'Select trips')));
+  if (!selected) return box.replaceChildren(el('div', { className: 'actions' }, el('button', { onclick: () => { selected = new Set(); showTrips(); } }, 'Select trips')));
   const chosen = trips.filter(t => selected!.has(t.id)), done = () => { selected = null; showTrips(); };
   const remove = el('button', { className: 'danger', onclick: () => box.replaceChildren(...confirmDelete(chosen, showTools)) }, `Delete ${number(chosen.length)}`) as HTMLButtonElement;
   remove.disabled = !chosen.length;
@@ -204,7 +206,7 @@ function showTools() {
 function row(t: TripInfo) {
   if (!selected) return el('li', { className: t.hidden ? 'off' : '' }, el('button', { onclick: () => void openDetail(t.id) }, ...label(t, day)));
   const box = el('input', { type: 'checkbox', checked: selected.has(t.id), onchange: () => { if (box.checked) selected!.add(t.id); else selected!.delete(t.id); showTools(); } }) as HTMLInputElement;
-  return el('li', {}, el('label', { className: 'pick' }, box, el('div', {}, ...label(t, day))));
+  return el('li', {}, el('label', { className: 'pick' }, box, ...label(t, day)));
 }
 
 // ---- Trip list (T1)
@@ -216,12 +218,14 @@ function showTrips() {
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   $('list').replaceChildren(...[...groups].map(([heading, rows]) => el('div', { className: 'group' },
-    el('h2', {}, heading, el('small', {}, `${plural(rows.length, 'trip')} · ${km(rows.reduce((s, t) => s + t.distanceKm, 0))}`)),
+    el('h2', {}, heading, el('small', {}, `${plural(rows.length, 'trip')} · `, far(rows.reduce((s, t) => s + t.distanceKm, 0)))),
     el('ul', { className: 'rows' }, ...rows.map(row)))));
   showTools();
-  $('status').textContent = trips.length ? `${plural(trips.length, 'trip')} · ${km(trips.reduce((s, t) => s + t.distanceKm, 0))}` : 'Choose GPX files or a zip of them, or drop them anywhere.';
+  $('tripCount').replaceChildren(`${plural(trips.length, 'trip')} · `, far(trips.reduce((s, t) => s + t.distanceKm, 0)));
+  $('status').textContent = trips.length ? '' : 'You can also drop them anywhere on this page. A zip exported from Heatway brings back its trips and your edits.';
+  $('others').hidden = $('tripBox').hidden = !trips.length;
   $('legend').hidden = !trips.length;
-  showBackupState();
+  fitExport();
   $('empty').hidden = !!trips.length;
 }
 
@@ -233,7 +237,8 @@ try { $<HTMLSelectElement>('activity').value = localStorage.getItem('heatway.act
 $('activity').onchange = () => { try { localStorage.setItem('heatway.activity', activity()); } catch { /* a convenience only */ } };
 
 let busy = true; // until the library has loaded
-const setBusy = (on: boolean) => { busy = on; for (const id of ['import', 'importEmpty']) $<HTMLButtonElement>(id).disabled = on; $('progress').hidden = !on; };
+const fitExport = () => { $<HTMLButtonElement>('export').disabled = busy || !trips.length || !saving; };
+const setBusy = (on: boolean) => { busy = on; fitExport(); for (const id of ['import', 'importEmpty']) $<HTMLButtonElement>(id).disabled = on; $('progress').hidden = !on; };
 async function run(work: (progress: (done: number, of: number) => void) => Promise<Result>) {
   if (busy) return;
   if (!wide.matches) go('trips');
@@ -269,7 +274,7 @@ function showSummary(r: Result, first: boolean) {
   const see = el('button', { className: 'primary', onclick: () => { close(); closePanel(); void showOnMap((first ? trips : r.added).map(t => t.bounds)); } }, 'See them on the map');
   box.replaceChildren(
     el('h2', {}, `${plural(r.added.length, 'trip')} added`),
-    ...names(`${plural(r.updated.length, 'trip')} updated from the backup`, r.updated),
+    ...names(`${plural(r.updated.length, 'trip')} updated from an export`, r.updated),
     ...names(`${plural(r.duplicates.length, 'exact copy', 'exact copies')} skipped`, r.duplicates),
     ...names(`${plural(r.planned.length, 'planned route')} skipped`, r.planned.map(p => p.trip.name === p.file.replace(/\.gpx$/i, '') ? p.file : `${p.trip.name} (${p.file})`),
       el('button', { onclick: () => void run(() => importPlanned(r.planned, activity(), draw)) }, 'Import anyway')),
@@ -278,6 +283,7 @@ function showSummary(r: Result, first: boolean) {
   box.hidden = false;
 }
 
+$('share').onclick = () => void openShare();
 $('import').onclick = $('importEmpty').onclick = () => $('file').click();
 $<HTMLInputElement>('file').onchange = e => { const i = e.target as HTMLInputElement; start([...i.files!]); i.value = ''; };
 let depth = 0;
@@ -290,37 +296,33 @@ addEventListener('drop', async e => { if (!hasFiles(e)) return; e.preventDefault
 // ---- Settings and legend
 async function showStorage() {
   const { kept, used } = await storageState();
+  const last = lastExport(), changes = trips.filter(t => Math.max(t.addedAt, t.updatedAt) > last).length;
   const size = used === null ? '' : `Heatway uses ${used < 1e6 ? 'less than 1' : number(used / 1e6)} MB. `;
   $('storage').textContent = !saving ? 'This browser does not let Heatway save trips, so they last until you close the page. A private window can cause this.'
-    : size + (kept ? 'The browser will not clear your trips on its own.' : 'The browser may clear your trips if the device runs very low on space, so save a backup now and then.');
+    : size + (kept ? 'The browser will not clear your trips on its own.' : 'The browser may clear your trips if the device runs very low on space, so export them now and then.')
+    + (!trips.length ? '' : !last ? ' You have not exported them on this device yet.' : ` Last export: ${moment.format(last)}. ${changes ? `${plural(changes, 'trip')} added or changed since.` : 'Nothing has been added or changed since.'}`);
 }
-// ---- Backup and restore (D2)
-const lastBackup = () => { try { return Number(localStorage.getItem('heatway.backup')) || 0; } catch { return 0; } };
-function showBackupState() {
-  const last = lastBackup(), changes = trips.filter(t => Math.max(t.addedAt, t.updatedAt) > last).length;
-  $('backupInfo').textContent = !last ? 'No backup made on this device yet.' : `Last backup: ${moment.format(last)}. ${changes ? `${plural(changes, 'trip')} added or changed since.` : 'Nothing has been added or changed since.'}`;
-  $<HTMLButtonElement>('backup').disabled = !trips.length || !saving;
-  const due = saving && changes > 0 && Date.now() - last > 30 * 86400000;
-  $('remind').hidden = !due;
-  $('remind').replaceChildren(last ? 'Your last backup is over a month old. ' : 'Your trips are not backed up yet. ', el('button', { className: 'link', onclick: () => go('settings') }, 'Back up'));
-}
-$('backup').onclick = async () => {
+// ---- Export (D2): one zip that is both the trips as GPX files and a full backup. Importing it brings everything back.
+const lastExport = () => { try { return Number(localStorage.getItem('heatway.backup')) || 0; } catch { return 0; } };
+async function exportTrips() {
   if (busy) return;
-  setBusy(true); $<HTMLButtonElement>('backup').disabled = true;
+  setBusy(true);
+  const bar = $<HTMLProgressElement>('progress');
+  bar.removeAttribute('value');
   try {
     const started = Date.now();
-    const file = await makeBackup(trips, pool, (done, of) => { $('backupInfo').textContent = `Packing ${done} of ${plural(of, 'trip')}…`; });
+    const file = await makeBackup(trips, pool, (done, of) => { bar.value = done / of; $('status').textContent = `Packing ${done} of ${plural(of, 'trip')}…`; });
     const a = el('a') as HTMLAnchorElement;
     a.href = URL.createObjectURL(file);
-    a.download = `heatway-backup-${new Date().toLocaleDateString('sv')}.zip`;
+    a.download = `heatway-trips-${new Date().toLocaleDateString('sv')}.zip`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    try { localStorage.setItem('heatway.backup', String(started)); } catch { /* only for the reminder */ }
-    showBackupState();
-  } catch (e) { showBackupState(); $('backupInfo').textContent = `The backup was not made: ${(e as Error).message}.`; }
+    try { localStorage.setItem('heatway.backup', String(started)); } catch { /* only for the date in Settings */ }
+    $('status').textContent = `Exported ${plural(trips.length, 'trip')} as GPX files in one zip, with your edits. Import the zip here or on another device to bring everything back.`;
+  } catch (e) { $('status').textContent = `Nothing was exported: ${(e as Error).message}.`; }
   finally { setBusy(false); }
-};
-$('restore').onclick = () => $('file').click(); // a backup is told apart from other zips by what is inside
+}
+$('export').onclick = () => void exportTrips();
 function showWipe() {
   $('wipe').replaceChildren(el('button', { onclick: () => $('wipe').replaceChildren(el('p', {}, 'Delete every trip and setting from this device for good?'),
     el('div', { className: 'actions' }, el('button', { className: 'danger', onclick: () => void wipe() }, 'Delete everything'), el('button', { onclick: showWipe }, 'Cancel'))) }, 'Delete all data'));
@@ -338,6 +340,7 @@ function showSettings() {
   $<HTMLInputElement>('snap').checked = settings.snap;
   $<HTMLInputElement>('placeNames').checked = settings.placeNames;
   $<HTMLInputElement>('privacy').checked = settings.privacy;
+  for (const i of document.querySelectorAll<HTMLInputElement>('input[name=units]')) i.checked = i.value === units();
   for (const i of document.querySelectorAll<HTMLInputElement>('input[name=palette]')) i.checked = i.value === settings.palette;
   $<HTMLInputElement>('line').value = String(settings.linePx); $('lineOut').textContent = `${settings.linePx} px`;
   $<HTMLInputElement>('ground').value = String(settings.groundM); $('groundOut').textContent = `${settings.groundM} m`;
@@ -360,6 +363,10 @@ for (const [id, key] of [['line', 'linePx'], ['ground', 'groundM']] as const) {
   $(id).onchange = changed;
 }
 $<HTMLInputElement>('snap').onchange = e => { settings.snap = (e.target as HTMLInputElement).checked; changed(); };
+for (const i of document.querySelectorAll<HTMLInputElement>('input[name=units]')) i.onchange = () => {
+  settings.units = i.value as Units; saveSettings();
+  for (const e of document.querySelectorAll<HTMLElement>('[data-km]')) e.textContent = distance(Number(e.dataset.km), units());
+};
 $<HTMLInputElement>('placeNames').onchange = async e => {
   settings.placeNames = (e.target as HTMLInputElement).checked;
   saveSettings();
@@ -372,7 +379,7 @@ async function renameAll() {
   await saveNames(changed);
   showTrips();
 }
-$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames, privacy: settings.privacy }); changed(); };
+$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames, privacy: settings.privacy, units: settings.units }); changed(); };
 
 // ---- Start
 showSettings(); go('map'); fitTab(); setBusy(true);

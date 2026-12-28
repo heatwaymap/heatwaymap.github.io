@@ -6,6 +6,7 @@ import { Pool } from './pool';
 import { AROUND_M, patchReach, unitsPerMetre, type Patch } from './scramble';
 import type { Hit, RoadTile } from './worker';
 import { toLat, toLon, toX, toY, WORLD } from './trip';
+import type { Units } from './units';
 
 const BASE_MAP = 'https://tiles.openfreemap.org/styles/positron';
 export const PALETTES: Record<string, string[]> = {
@@ -15,11 +16,12 @@ export const PALETTES: Record<string, string[]> = {
 };
 /** Stands out from each palette. */
 const FOCUS: Record<string, string> = { Amber: '#1558d6', Green: '#c2255c', Ocean: '#d9480f' };
-export const DEFAULTS = { palette: 'Amber', linePx: 4, groundM: 15, snap: true, placeNames: true, privacy: false };
+export const DEFAULTS = { palette: 'Amber', linePx: 4, groundM: 15, snap: true, placeNames: true, privacy: false, /** Empty until someone picks: then the browser's region decides. */ units: '' as Units | '' };
 const read = (key: string) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; } };
 const write = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* a convenience only */ } };
 export const settings = { ...DEFAULTS, ...read('heatway.look') };
 if (!PALETTES[settings.palette]) settings.palette = DEFAULTS.palette;
+if (settings.units !== 'km' && settings.units !== 'mi') settings.units = '';
 export const saveSettings = () => write('heatway.look', settings);
 export const pool = new Pool();
 /** Set once there are trips to draw. */

@@ -13,22 +13,30 @@
   <div id="panel" class="card" role="region" aria-label="Trip" hidden></div>
   <p id="noBaseMap" class="card" hidden>The background map could not be loaded. Your trips still show.</p>
   <p id="privacyNote" class="card" hidden>Privacy view: places you visit often are scrambled. <button id="privacyOff" class="link">Turn off</button></p>
-  <div id="empty" class="card" hidden><p>See where you've been. Your trips stay on this device.</p><button id="importEmpty" class="primary">Import GPX files</button></div>
+  <div id="empty" class="card" hidden><p>See where you've been. Your trips stay on this device.</p><button id="importEmpty" class="primary">Import GPX files or a zip</button></div>
 </main>
 <aside>
   <h1>Heatway</h1>
   <section id="trips" aria-label="Trips">
     <div id="importBox">
-      <button id="import" class="primary">Import GPX files</button>
+      <div class="actions"><button id="import" class="primary">Import GPX</button><button id="export">Export GPX</button></div>
+      <p>Import takes GPX files or a zip of them.</p>
       <input id="file" type="file" multiple accept=".gpx,.zip,application/gpx+xml,application/zip" hidden>
-      <label id="activityBox">New trips are <select id="activity"></select></label>
     </div>
-    <p id="remind" hidden></p>
     <p id="status" role="status"></p>
     <progress id="progress" max="1" value="0" hidden></progress>
     <div id="summary" hidden></div>
-    <div id="tools" hidden></div>
-    <div id="list"></div>
+    <div id="others" hidden>
+      <label class="tick"><input id="privacy" type="checkbox"> Privacy view</label>
+      <p>Shows your map as others would see it, with the places you visit often scrambled.</p>
+      <p id="privacyInfo" role="status"></p>
+      <button id="share">Share a map</button>
+    </div>
+    <details id="tripBox" hidden>
+      <summary><h2>Trips <small id="tripCount"></small></h2></summary>
+      <div id="tools"></div>
+      <div id="list"></div>
+    </details>
   </section>
   <section id="settings" aria-label="Settings">
     <h2>Look</h2>
@@ -38,17 +46,14 @@
     <p>A line uses whichever width is larger. Ground width matters when you zoom in.</p>
     <label class="tick"><input id="snap" type="checkbox"> Snap to roads when zoomed in</label>
     <button id="reset">Back to the defaults</button>
-    <h2>Privacy</h2>
-    <label class="tick"><input id="privacy" type="checkbox"> Privacy view</label>
-    <p>Shows your map as others would see it when you share it, for screenshots or when someone looks at your screen. The area around every place you have been on 3 or more days is scrambled.</p>
-    <p id="privacyInfo" role="status"></p>
-    <h2>Trip names</h2>
+    <h2>Trips</h2>
+    <fieldset id="units"><legend>Distances in</legend>
+      <label><input type="radio" name="units" value="km"> km</label><label><input type="radio" name="units" value="mi"> mi</label>
+    </fieldset>
+    <label id="activityBox">Trip type <select id="activity"></select></label>
+    <p>Used for every trip you import. You can change the type of a single trip when you open it.</p>
     <label class="tick"><input id="placeNames" type="checkbox"> Name trips after the towns where they start and end</label>
     <p>Names you type yourself always stay. Towns are looked up on this device. Town data: <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
-    <h2>Backup</h2>
-    <p>A backup is one zip with all your trips and edits. Restore it here or on another device.</p>
-    <p id="backupInfo" role="status"></p>
-    <div class="actions"><button id="backup">Save a backup</button><button id="restore">Restore</button></div>
     <h2>Storage</h2>
     <p id="storage"></p>
     <div id="wipe"></div>

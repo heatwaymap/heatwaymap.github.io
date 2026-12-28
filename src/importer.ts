@@ -38,7 +38,7 @@ export async function importFiles(files: File[], library: TripInfo[], activity: 
 }
 
 async function putBack(result: Result, { file: _, ...info }: BackupTrip, trip: Trip | undefined, library: TripInfo[], drawLater: (trip: Drawable) => void) {
-  if (trip?.points !== info.points) throw new Error('damaged in the backup');
+  if (trip?.points !== info.points) throw new Error('damaged in the zip');
   const here = library.find(t => t.id === info.id || t.fingerprint === info.fingerprint);
   if (!here) {
     await restoreTrip(info, trip);

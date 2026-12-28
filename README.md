@@ -2,7 +2,7 @@
 
 All your GPX trips on one heatmap, in your browser: https://heatwaymap.github.io/
 
-The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a road, open, edit, hide and delete trips), names by place, backup, the installable app, and scrambled pictures for others. Trips are kept in the browser's own storage (IndexedDB) and never leave the device.
+The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a road, open, edit, hide and delete trips), names by place, export and import, the installable app, and scrambled pictures for others. Trips are kept in the browser's own storage (IndexedDB) and never leave the device.
 
 - `npm install`, then `npm run dev` to work on it
 - `npm run build` writes `dist/index.html`, one file that opens with a double-click
@@ -19,10 +19,11 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 | `src/worker.ts`, `src/pool.ts` | Background workers |
 | `src/library.ts` | Saving and loading trips: details, lines to draw, and full recordings, in three stores |
 | `src/importer.ts` | Importing files, and what the summary reports |
-| `src/backup.ts`, `src/zip.ts` | Backup: a zip of GPX files plus `heatway.json` with IDs, edits and settings per trip |
+| `src/backup.ts`, `src/zip.ts` | Export: a zip of GPX files plus `heatway.json` with IDs, edits and settings per trip. It is also the backup: importing it brings everything back |
 | `src/places.ts`, `src/places.bin` | Naming trips after towns, from a list built into the app (`tools/places.mjs` makes it; GeoNames, CC BY 4.0) |
 | `public/` | Manifest, icons and service worker: offline use and Android sharing |
 | `src/scramble.ts`, `src/streets.ts`, `src/share.ts` | Hiding the places someone visits often, the streets shown there instead, and the trips a map for others leaves out |
+| `src/units.ts` | Kilometres or miles, picked from the browser's time zone and language until someone chooses |
 | `src/map.ts` | The map, its heat layer, the last view and look settings |
 | `src/main.ts` | Screens: trip list, trip panel, import summary, settings, legend |
 
@@ -30,7 +31,7 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 
 "Share a map" and the privacy view never draw the real trips. Every place where trips start, end or stop for 15 minutes on 3 or more different days gets an area with a random, uneven outline (about 1,000 to 2,000 m from its centre), with the place anywhere in its inner 80%. Everything recorded inside is dropped. The map draws the main roads there instead, and a random part of the side streets that thins out towards the outline, or nothing without road data. All of it hangs together, with a way in from every place where a visible trip stops at the area. It follows from the road map and what is visible outside, never from what was recorded inside.
 
-- An area is chosen once and kept (`heatway.patches` in the browser's local storage, and in backups). New ones for each share would average out to the real place.
+- An area is chosen once and kept (`heatway.patches` in the browser's local storage, and in exports). New ones for each share would average out to the real place.
 - The scrambled map has its own layer and is drawn from cut trips only, so nothing real can show while tiles load. It stops at zoom 14 and has no tapping.
 - Other starts and ends show as they are. In a small library that can include the home, so the share screen says when nothing is scrambled.
 - It makes a home hard to find, not impossible: someone with the map still learns the area. `test/scramble.test.ts` plays that person.
