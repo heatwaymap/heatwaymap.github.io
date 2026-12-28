@@ -23,6 +23,7 @@ The Heatway spec, built: the heatmap, the saved trip library, exploring (tap a r
 | `src/places.ts`, `src/places.bin` | Naming trips after towns, from a list built into the app (`tools/places.mjs` makes it; GeoNames, CC BY 4.0) |
 | `public/` | Manifest, icons and service worker: offline use and Android sharing |
 | `src/scramble.ts`, `src/streets.ts`, `src/share.ts` | Hiding the places someone visits often, the streets shown there instead, and the trips a map for others leaves out |
+| `src/units.ts` | Kilometres or miles, picked from the browser's time zone and language until someone chooses |
 | `src/map.ts` | The map, its heat layer, the last view and look settings |
 | `src/main.ts` | Screens: trip list, trip panel, import summary, settings, legend |
 

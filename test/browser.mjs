@@ -18,7 +18,7 @@ const add = async (page, files) => { await page.evaluate(() => { document.getEle
 const summary = page => page.evaluate(() => [...document.querySelectorAll('#summary h2, #summary summary, #summary li')].map(e => e.textContent));
 
 async function open(size, base, dpr = 1, ctx = null, url = page0) {
-  ctx ??= await browser.newContext({ viewport: size, deviceScaleFactor: dpr });
+  ctx ??= await browser.newContext({ locale: 'en-IE', timezoneId: 'Europe/Dublin', viewport: size, deviceScaleFactor: dpr });
   const page = await ctx.newPage();
   page.on('pageerror', e => { console.log('PAGE ERROR', e.message); process.exitCode = 1; });
   page.on('console', m => m.type() === 'error' && console.log('console:', m.text().slice(0, 200)));
@@ -136,6 +136,9 @@ if (!process.env.ONLY_LIBRARY)
   await tap(); await page.click('#panel >> text=Two'); await settle(page); await page.waitForTimeout(500);
   const facts = await page.locator('#panel dd').allTextContents();
   check('T2: distance, duration and source file', facts[1] === '1.5 km' && facts[2] === '1 h 20 min' && facts[3] === 'Two.gpx', facts);
+  await page.click('[data-go=settings]'); const km = await page.isChecked('input[value=km]'); await page.check('input[value=mi]');
+  const miles = await page.locator('#panel dd').nth(1).textContent(), total = await page.textContent('#tripCount');
+  check('distances switch to miles everywhere at once', km && miles === '0.9 mi' && total.endsWith(' mi'), [km, miles, total]); await page.click('[data-go=trips]');
   await go(page, [0.11, 48], 14); await page.waitForTimeout(400);
   let c = await colour(); check('T2: the trip is highlighted', c.join() === '21,88,214', c);
   await page.fill('#panel input[type=text]', 'Second'); await page.selectOption('#panel select', 'hiking');
@@ -150,6 +153,9 @@ if (!process.env.ONLY_LIBRARY)
   const kept = await again.locator('#list li', { hasText: 'Second' }).textContent(); // innerText is empty until the unfolded list is painted
   await again.locator('#list button', { hasText: 'Second' }).click(); const type = await again.inputValue('#panel select'); await again.click('#panel >> text=Close');
   check('T3: edits are kept after closing', type === 'hiking' && kept.includes('Hidden'), [type, kept]);
+  check('and so is the choice of miles', (await again.textContent('#tripCount')).endsWith(' mi'));
+  const uk = await browser.newContext({ locale: 'en-GB', timezoneId: 'Europe/London', viewport: { width: 900, height: 600 } }), fresh = await open(null, false, 1, uk);
+  check('a browser in the UK starts with miles', await fresh.isChecked('input[value=mi]')); await uk.close();
   await go(again, [0.11, 48], 14); await again.evaluate(() => window.heatwayMap.setPaintProperty('heat', 'raster-opacity', 1)); await settle(again);
   c = pixel(await again.locator('#map').screenshot(), 500, 350); check('T3: heat counts 2 of the 3', c.join() === '251,132,64', c);
   await again.click('text=Select trips'); await again.locator('.pick', { hasText: 'One' }).click(); await again.locator('.pick', { hasText: 'Three' }).click();

@@ -50,7 +50,7 @@ progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
 .rows li :is(b, span) { display: block; overflow-wrap: anywhere; }
 .rows li b { font-weight: 600; }
 .rows li span { font-size: 13.5px; color: var(--soft); }
-.rows li .far { flex: none; align-self: center; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rows li [data-km] { flex: none; align-self: center; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .off { opacity: .6; }
 .pick { display: flex; align-items: center; gap: 12px; padding: 9px 0 9px 4px; border-top: 1px solid var(--line); cursor: pointer; }
 input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none; }
@@ -79,6 +79,14 @@ input[type=range] { width: 100%; display: block; margin-top: 4px; }
 #reset { margin-top: 12px; width: 100%; }
 fieldset { border: 0; padding: 0; margin: 12px 0 0; }
 legend { padding: 0; }
+#units { display: flex; align-items: center; }
+#units legend { float: left; flex: 1; }
+#settings #units label { position: relative; margin: 0; min-width: 64px; min-height: 44px; display: grid; place-items: center; border: 1px solid var(--line); cursor: pointer; }
+#units label:first-of-type { border-radius: 10px 0 0 10px; }
+#units label:last-of-type { border-radius: 0 10px 10px 0; border-left: 0 !important; }
+#units input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+#units label:has(:checked) { background: var(--accent); color: #fff; font-weight: 600; }
+#units label:has(:focus-visible) { outline: 3px solid #fb8440; outline-offset: 2px; }
 #palettes label { display: flex; align-items: center; gap: 8px; margin-top: 6px; min-height: 32px; }
 .ramp { display: flex; flex: 1; height: 14px; border-radius: 4px; overflow: hidden; }
 .ramp i { flex: 1; }

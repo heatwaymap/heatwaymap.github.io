@@ -8,6 +8,7 @@ import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, picture, po
 import { nameByPlaces } from './places';
 import { sharedTrips } from './share';
 import { addPatches, type Places } from './scramble';
+import { detectUnits, distance, type Units } from './units';
 import type { Drawable } from './worker';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,7 +20,9 @@ const el = (tag: string, props: Props = {}, ...children: (Node | string)[]) => {
 };
 const number = (n: number) => Math.round(n).toLocaleString('en-GB');
 const plural = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
-const km = (n: number) => `${n < 10 ? n.toFixed(1) : number(n)} km`;
+const units = () => settings.units || detectUnits();
+/** A distance that follows the switch in Settings. */
+const far = (km: number) => { const e = el('span', {}, distance(km, units())); e.dataset.km = String(km); return e; };
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
 let trips: TripInfo[] = [];
@@ -40,7 +43,7 @@ async function showOnMap(bounds: Bounds[]) { if (!wide.matches) go('map'); await
 // ---- Trip rows, shared by the list and the tapped road
 const details = (t: TripInfo, date: Intl.DateTimeFormat) =>
   [t.start === null ? 'Undated' : date.format(t.start), ...(t.planned ? ['Planned'] : []), ...(t.hidden ? ['Hidden'] : [])].join(' · ');
-const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('div', {}, el('b', {}, t.name), el('span', {}, details(t, date))), el('span', { className: 'far' }, km(t.distanceKm))];
+const label = (t: TripInfo, date: Intl.DateTimeFormat) => [el('div', {}, el('b', {}, t.name), el('span', {}, details(t, date))), far(t.distanceKm)];
 
 // ---- Panel over the map: a tapped road (M3) or one trip (T2-T4)
 const panel = $('panel');
@@ -148,7 +151,7 @@ async function openDetail(id: string, road?: string[]) {
   const activity = el('select', { onchange: () => void edit(id, { activity: activity.value as Activity }) }, ...Object.entries(ACTIVITIES).map(([value, text]) => el('option', { value }, text))) as HTMLSelectElement;
   activity.value = t.activity;
   const shown = el('input', { type: 'checkbox', checked: !t.hidden, onchange: () => void edit(id, { hidden: !shown.checked }) }) as HTMLInputElement;
-  const facts: [string, string][] = [['Start', t.start === null ? 'Undated' : moment.format(t.start)], ['Distance', km(t.distanceKm)],
+  const facts: [string, string | Node][] = [['Start', t.start === null ? 'Undated' : moment.format(t.start)], ['Distance', far(t.distanceKm)],
     ['Duration', t.start === null || t.end === null ? 'Unknown' : duration(t.end - t.start)], ['Source file', t.sourceFile], ...(t.fileName !== t.name && t.fileName !== t.sourceFile.replace(/\.gpx$/i, '') ? [['Name in file', t.fileName] as [string, string]] : [])];
   const remove = el('div', { className: 'remove' });
   const ask = () => remove.replaceChildren(...confirmDelete([t], () => remove.replaceChildren(el('button', { onclick: ask }, 'Delete trip'))));
@@ -215,10 +218,10 @@ function showTrips() {
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   $('list').replaceChildren(...[...groups].map(([heading, rows]) => el('div', { className: 'group' },
-    el('h2', {}, heading, el('small', {}, `${plural(rows.length, 'trip')} · ${km(rows.reduce((s, t) => s + t.distanceKm, 0))}`)),
+    el('h2', {}, heading, el('small', {}, `${plural(rows.length, 'trip')} · `, far(rows.reduce((s, t) => s + t.distanceKm, 0)))),
     el('ul', { className: 'rows' }, ...rows.map(row)))));
   showTools();
-  $('tripCount').textContent = `${plural(trips.length, 'trip')} · ${km(trips.reduce((s, t) => s + t.distanceKm, 0))}`;
+  $('tripCount').replaceChildren(`${plural(trips.length, 'trip')} · `, far(trips.reduce((s, t) => s + t.distanceKm, 0)));
   $('status').textContent = trips.length ? '' : 'You can also drop them anywhere on this page. A zip exported from Heatway brings back its trips and your edits.';
   $('others').hidden = $('tripBox').hidden = !trips.length;
   $('legend').hidden = !trips.length;
@@ -337,6 +340,7 @@ function showSettings() {
   $<HTMLInputElement>('snap').checked = settings.snap;
   $<HTMLInputElement>('placeNames').checked = settings.placeNames;
   $<HTMLInputElement>('privacy').checked = settings.privacy;
+  for (const i of document.querySelectorAll<HTMLInputElement>('input[name=units]')) i.checked = i.value === units();
   for (const i of document.querySelectorAll<HTMLInputElement>('input[name=palette]')) i.checked = i.value === settings.palette;
   $<HTMLInputElement>('line').value = String(settings.linePx); $('lineOut').textContent = `${settings.linePx} px`;
   $<HTMLInputElement>('ground').value = String(settings.groundM); $('groundOut').textContent = `${settings.groundM} m`;
@@ -359,6 +363,10 @@ for (const [id, key] of [['line', 'linePx'], ['ground', 'groundM']] as const) {
   $(id).onchange = changed;
 }
 $<HTMLInputElement>('snap').onchange = e => { settings.snap = (e.target as HTMLInputElement).checked; changed(); };
+for (const i of document.querySelectorAll<HTMLInputElement>('input[name=units]')) i.onchange = () => {
+  settings.units = i.value as Units; saveSettings();
+  for (const e of document.querySelectorAll<HTMLElement>('[data-km]')) e.textContent = distance(Number(e.dataset.km), units());
+};
 $<HTMLInputElement>('placeNames').onchange = async e => {
   settings.placeNames = (e.target as HTMLInputElement).checked;
   saveSettings();
@@ -371,7 +379,7 @@ async function renameAll() {
   await saveNames(changed);
   showTrips();
 }
-$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames, privacy: settings.privacy }); changed(); };
+$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames, privacy: settings.privacy, units: settings.units }); changed(); };
 
 // ---- Start
 showSettings(); go('map'); fitTab(); setBusy(true);
