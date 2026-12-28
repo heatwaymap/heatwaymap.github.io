@@ -1,3 +1,5 @@
+import type { Road } from './snap';
+import { AROUND_M, outline, patchReach, unitsPerMetre, type Patch } from './scramble';
 import { WORLD } from './trip';
 
 export const STEPS = [1, 2, 3, 6, 11, 21]; // first count of each colour, rule 2
@@ -7,7 +9,7 @@ const CHUNK = 64;
 const LEVELS = [4, 6, 8, 10, 12, 14]; // zooms that get a simplified copy; above 14 the full points are used
 const UNIT = 8; // red added per trip, so counts stay exact up to 31
 
-export interface HeatStyle { linePx: number; groundM: number; colours: string[] }
+export interface HeatStyle { linePx: number; groundM: number; colours: string[]; /** Only whether anyone passed, not how often: not even in the soft edges. */ flat?: boolean }
 interface Chunk { pts: Int32Array; from: number; to: number; x0: number; y0: number; x1: number; y1: number }
 export interface IndexedTrip { levels: Chunk[][] }
 
@@ -78,7 +80,7 @@ export function countTrips(ctx: Ctx, trips: IndexedTrip[], z: number, x: number,
   const width = lineWidth(z, y, style) * scale, pad = width / 2 / k + span / px;
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, px, px);
-  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalCompositeOperation = style.flat ? 'lighten' : 'lighter';
   ctx.strokeStyle = `rgb(${UNIT},0,0)`;
   ctx.lineWidth = width; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
   let any = false;
@@ -115,6 +117,34 @@ export function countTrips(ctx: Ctx, trips: IndexedTrip[], z: number, x: number,
   }
   return any;
 }
+
+/** Empties the scrambled areas and draws their streets, in world units, once. Without them, as when zoomed out, the tile's main roads do. */
+export function drawPatches(ctx: Ctx, patches: Patch[], streets: number[][] | null, main: Road[], z: number, x: number, y: number, scale: number, style: HeatStyle): boolean {
+  const px = TILE * scale, span = WORLD / 2 ** z, ox = x * span, oy = y * span, k = px / span, areas = new Path2D();
+  const near = patches.filter(p => touches(p, ox, oy, span));
+  for (const p of near) {
+    const r = outline(p.seed), u = unitsPerMetre(p.y);
+    r.forEach((m, i) => { const a = i / r.length * 2 * Math.PI; areas[i ? 'lineTo' : 'moveTo']((p.x + m * u * Math.cos(a) - ox) * k, (p.y + m * u * Math.sin(a) - oy) * k); });
+    areas.closePath();
+  }
+  if (!near.length) return false;
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000'; ctx.fill(areas);
+  ctx.globalCompositeOperation = 'lighten'; // the ways in may lie on real lines outside
+  ctx.strokeStyle = `rgb(${UNIT},0,0)`; ctx.lineWidth = lineWidth(z, y, style) * scale; ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  if (streets) for (const s of streets) for (let i = 0; i < s.length; i += 2) ctx[i ? 'lineTo' : 'moveTo']((s[i] - ox) * k, (s[i + 1] - oy) * k);
+  else {
+    ctx.clip(areas);
+    for (const { pts } of main) for (let i = 0; i < pts.length; i += 2) ctx[i ? 'lineTo' : 'moveTo'](pts[i] * scale, pts[i + 1] * scale);
+  }
+  ctx.stroke();
+  ctx.restore();
+  return true;
+}
+/** Whether an area, with the ways in around it, lies in a tile. */
+export const touches = (p: Patch, x: number, y: number, span: number) => { const r = patchReach(p) + AROUND_M * unitsPerMetre(p.y); return p.x + r >= x && p.x - r <= x + span && p.y + r >= y && p.y - r <= y + span; };
 
 /** World-unit lines of each trip within a box, joined up again from the chunks that touch it. Full points, or as drawn at a zoom. */
 export function linesIn(trip: IndexedTrip, x0: number, y0: number, x1: number, y1: number, z = Infinity): number[][] {

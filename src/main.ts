@@ -3,9 +3,11 @@ import { makeBackup } from './backup';
 import { droppedFiles, namedByContent } from './files';
 import { STEPS } from './heat';
 import { importFiles, importPlanned, type Result } from './importer';
-import { ACTIVITIES, autoName, deleteEverything, deleteTrips, editTrip, loadLines, loadTrips, newestFirst, openLibrary, saveNames, storageState, type Activity, type TripEdit, type TripInfo } from './library';
-import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, pool, redraw, saveSettings, settings, show, type Bounds } from './map';
+import { ACTIVITIES, autoName, deleteEverything, deleteTrips, editTrip, keepPatches, keptPatches, loadLines, loadPoints, loadTrips, newestFirst, openLibrary, saveNames, storageState, type Activity, type TripEdit, type TripInfo } from './library';
+import { DEFAULTS, focus, heat, hideSpot, lastView, onTap, PALETTES, picture, pool, redraw, saveSettings, settings, show, showSafe, type Bounds } from './map';
 import { nameByPlaces } from './places';
+import { sharedTrips } from './share';
+import { addPatches, type Places } from './scramble';
 import type { Drawable } from './worker';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -45,11 +47,92 @@ const panel = $('panel');
 const fullDay = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 const moment = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const duration = (ms: number) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
-function closePanel() { panel.hidden = true; hideSpot(); void focus(null); }
+function closePanel() { panel.hidden = true; hideSpot(); void focus(null); if (sharing) { sharing = null; void showView(); } }
 function fill(heading: string, back: (() => void) | null, ...body: Node[]) {
   panel.replaceChildren(el('header', {}, ...(back ? [el('button', { onclick: back }, 'Back')] : []), el('h2', {}, heading), el('button', { onclick: closePanel }, 'Close')), ...body);
-  panel.hidden = false; panel.scrollTop = 0;
+  panel.classList.toggle('share', !!sharing); panel.hidden = false; panel.scrollTop = 0;
 }
+// ---- The scrambled map: the privacy view, and what a shared map would show
+interface Choice { heat?: boolean }
+let sharing: Choice | null = null;
+let latestView = 0, scrambled = 0; // how many places are hidden on the map in view
+/** Works out the places and areas that are still missing, then shows the map that fits: scrambled or real. */
+async function showView() {
+  const mine = ++latestView, choice = sharing ?? (settings.privacy ? {} : null);
+  $('privacyNote').hidden = !settings.privacy || !trips.length;
+  if (!choice) { delete document.body.dataset.safe; await showSafe(null); return; }
+  document.body.dataset.safe = choice.heat ? 'heat' : 'flat';
+  if (settings.privacy && !sharing) await showSafe(null); // nothing real stays on screen meanwhile
+  const missing = trips.filter(t => !t.places);
+  for (let i = 0; i < missing.length; i += 20) {
+    const some = missing.slice(i, i + 20);
+    await Promise.all(some.map(async t => {
+      const [[lines], points] = await Promise.all([loadLines([t.id]), loadPoints(t.id)]);
+      t.places = await pool.run<Places>({ type: 'places', lines, points });
+    }));
+    await saveNames(some); // keeps the places without counting as an edit
+  }
+  if (mine !== latestView) return;
+  const patches = addPatches(keptPatches(), trips.map(t => ({ day: t.start && Math.floor(t.start / 86400000), places: t.places! })));
+  keepPatches(patches);
+  scrambled = await showSafe({ patches, trips: sharedTrips(trips).map(t => t.id), heat: !!choice.heat });
+}
+async function repaint() { await redraw(); if (sharing || settings.privacy) await showView(); }
+
+/** Asks before heat goes on a map for others. It is off again for every new map. */
+function askHeat(): Promise<boolean> {
+  const box = $<HTMLDialogElement>('heatWarning'), tick = $<HTMLInputElement>('heatUnderstood'), yes = $<HTMLButtonElement>('heatYes');
+  tick.checked = false; yes.disabled = true;
+  tick.onchange = () => { yes.disabled = !tick.checked; };
+  box.showModal();
+  return new Promise(done => {
+    box.onclose = () => done(box.returnValue === 'yes');
+    $('heatNo').onclick = () => box.close('no');
+    yes.onclick = () => box.close('yes');
+    box.returnValue = 'no';
+  });
+}
+async function openShare() {
+  const choice: Choice = {};
+  const count = el('p', {}), info = el('p', {});
+  count.setAttribute('role', 'status'); info.setAttribute('role', 'status');
+  const heatBox = el('input', { type: 'checkbox', onchange: async () => {
+    if (heatBox.checked) { heatBox.checked = false; heatBox.checked = await askHeat(); }
+    choice.heat = heatBox.checked; void update();
+  } }) as HTMLInputElement;
+  const save = el('button', { className: 'primary', onclick: () => void savePicture() }, 'Save picture') as HTMLButtonElement;
+  let turn = 0;
+  const update = async () => {
+    const mine = ++turn, n = sharedTrips(trips).length;
+    save.disabled = true; count.textContent = 'Scrambling…'; info.textContent = '';
+    try {
+      await showView();
+      if (mine !== turn) return;
+      count.textContent = `${plural(n, 'trip')} on this map. ${scrambled ? `${plural(scrambled, 'place')} you visit often ${scrambled === 1 ? 'is' : 'are'} scrambled.` : 'No place is scrambled: you have not been anywhere on 3 different days. Every start and end shows, also your home.'}`; save.disabled = !n;
+    } catch (e) { if (mine === turn) count.textContent = `The map could not be scrambled: ${(e as Error).message}.`; }
+  };
+  const savePicture = async () => {
+    const mine = turn;
+    save.disabled = true; info.textContent = 'Making the picture…';
+    try {
+      const file = await picture();
+      if (mine !== turn || sharing !== choice) return;
+      const a = el('a') as HTMLAnchorElement;
+      a.href = URL.createObjectURL(file); a.download = 'heatway-map.png'; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      info.textContent = 'Saved. Look at it once more before you send it: a picture cannot be taken back.';
+    } catch (e) { info.textContent = `The picture was not made: ${(e as Error).message}.`; }
+    finally { if (mine === turn) save.disabled = false; } // otherwise a new choice is still being scrambled
+  };
+  if (!wide.matches) go('map');
+  sharing = choice;
+  fill('Share a map', null,
+    el('p', {}, 'The map now shows what others will see. The area around places you visit often is scrambled. Other starts and ends show as they are. The picture shows the map as you see it.'),
+    el('label', { className: 'tick' }, heatBox, 'Show how often you used each road'),
+    count, el('div', { className: 'actions' }, save), info);
+  await update();
+}
+
 function openRoad(ids: string[]) {
   const here = trips.filter(t => ids.includes(t.id) && !t.hidden);
   if (!here.length) return closePanel();
@@ -59,6 +142,7 @@ function openRoad(ids: string[]) {
 async function openDetail(id: string, road?: string[]) {
   const t = trips.find(x => x.id === id);
   if (!t) return;
+  if (sharing) closePanel();
   if (!road) hideSpot();
   const name = el('input', { type: 'text', value: t.name, maxLength: 200, onchange: () => { const v = name.value.trim(); const auto = autoName(t, settings.placeNames); void edit(id, v ? { name: v, handNamed: v !== auto } : { name: auto, handNamed: false }); if (!v) name.value = auto; } }) as HTMLInputElement;
   const activity = el('select', { onchange: () => void edit(id, { activity: activity.value as Activity }) }, ...Object.entries(ACTIVITIES).map(([value, text]) => el('option', { value }, text))) as HTMLSelectElement;
@@ -81,7 +165,7 @@ async function edit(id: string, change: TripEdit) {
   if (!trip) return;
   try {
     await editTrip(trip, change);
-    if (change.hidden !== undefined) { await pool.all({ type: 'hide', trip: id, hidden: change.hidden }); await redraw(); }
+    if (change.hidden !== undefined) { await pool.all({ type: 'hide', trip: id, hidden: change.hidden }); await repaint(); }
     showTrips();
   } catch (e) { showTrips(); $('status').textContent = `The change was not saved: ${(e as Error).message}.`; }
 }
@@ -96,7 +180,7 @@ function confirmDelete(chosen: TripInfo[], cancel: () => void): Node[] {
       closePanel();
       await pool.all({ type: 'remove', trips: ids });
       heat.empty = !trips.length;
-      await redraw();
+      await repaint();
       showTrips();
     } catch (e) { cancel(); showTrips(); $('status').textContent = `Nothing was deleted: ${(e as Error).message}.`; }
   };
@@ -110,7 +194,7 @@ let selected: Set<string> | null = null;
 function showTools() {
   const box = $('tools');
   box.hidden = !trips.length;
-  if (!selected) return box.replaceChildren(el('button', { onclick: () => { selected = new Set(); showTrips(); } }, 'Select trips'));
+  if (!selected) return box.replaceChildren(el('div', { className: 'actions' }, el('button', { onclick: () => void openShare() }, 'Share a map'), el('button', { onclick: () => { selected = new Set(); showTrips(); } }, 'Select trips')));
   const chosen = trips.filter(t => selected!.has(t.id)), done = () => { selected = null; showTrips(); };
   const remove = el('button', { className: 'danger', onclick: () => box.replaceChildren(...confirmDelete(chosen, showTools)) }, `Delete ${number(chosen.length)}`) as HTMLButtonElement;
   remove.disabled = !chosen.length;
@@ -162,10 +246,10 @@ async function run(work: (progress: (done: number, of: number) => void) => Promi
     const first = !trips.length;
     const result = await work((done, of) => { bar.value = done / of; $('status').textContent = `Reading ${done} of ${plural(of, 'file')}…`; });
     trips.push(...result.added);
-    if (result.updated.length && !result.added.length) await redraw();
+    if (result.updated.length && !result.added.length) await repaint();
     if (result.added.length) {
       heat.empty = false;
-      await redraw();
+      await repaint();
       if (first) await show(trips.map(t => t.bounds));
       if (first && saving) void storageState(true);
     }
@@ -253,6 +337,7 @@ for (const name of Object.keys(PALETTES))
 function showSettings() {
   $<HTMLInputElement>('snap').checked = settings.snap;
   $<HTMLInputElement>('placeNames').checked = settings.placeNames;
+  $<HTMLInputElement>('privacy').checked = settings.privacy;
   for (const i of document.querySelectorAll<HTMLInputElement>('input[name=palette]')) i.checked = i.value === settings.palette;
   $<HTMLInputElement>('line').value = String(settings.linePx); $('lineOut').textContent = `${settings.linePx} px`;
   $<HTMLInputElement>('ground').value = String(settings.groundM); $('groundOut').textContent = `${settings.groundM} m`;
@@ -262,7 +347,14 @@ function showSettings() {
     return el('span', {}, swatch, next === undefined ? `${from}+` : next - 1 > from ? `${from}–${next - 1}` : `${from}`);
   })), el('small', {}, 'Tap a road to see its trips'));
 }
-const changed = () => { showSettings(); saveSettings(); void redraw(); };
+async function setPrivacy(on: boolean) {
+  settings.privacy = on; saveSettings(); showSettings();
+  $('privacyInfo').textContent = on ? 'Scrambling…' : '';
+  try { await showView(); $('privacyInfo').textContent = ''; } catch (e) { $('privacyInfo').textContent = `The map could not be scrambled, so your trips are not shown: ${(e as Error).message}.`; }
+}
+$<HTMLInputElement>('privacy').onchange = e => void setPrivacy((e.target as HTMLInputElement).checked);
+$('privacyOff').onclick = () => void setPrivacy(false);
+const changed = () => { showSettings(); saveSettings(); void repaint(); };
 for (const [id, key] of [['line', 'linePx'], ['ground', 'groundM']] as const) {
   $<HTMLInputElement>(id).oninput = e => { settings[key] = Number((e.target as HTMLInputElement).value); showSettings(); };
   $(id).onchange = changed;
@@ -280,7 +372,7 @@ async function renameAll() {
   await saveNames(changed);
   showTrips();
 }
-$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames }); changed(); };
+$('reset').onclick = () => { Object.assign(settings, DEFAULTS, { placeNames: settings.placeNames, privacy: settings.privacy }); changed(); };
 
 // ---- Start
 showSettings(); go('map'); fitTab(); setBusy(true);
@@ -302,7 +394,7 @@ $('status').textContent = 'Loading your trips…';
         await saveNames(old);
       }
       heat.empty = false;
-      await redraw();
+      await repaint();
       if (!lastView) await show(trips.map(t => t.bounds));
     }
     showTrips();

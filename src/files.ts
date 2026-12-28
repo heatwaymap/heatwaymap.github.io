@@ -1,5 +1,6 @@
 import { unzip } from 'fflate';
-import { BACKUP_LIST, BadBackup, readList, type BackupTrip } from './backup';
+import { BACKUP_LIST, BadBackup, readList, readPatches, type BackupTrip } from './backup';
+import { adoptPatches } from './library';
 /** `saved` holds the details of a trip that comes from a Heatway backup. */
 export interface Source { name: string; read: () => Promise<Uint8Array>; saved?: BackupTrip }
 
@@ -24,10 +25,12 @@ export async function gpxSources(files: File[], failed: (name: string, why: stri
       try {
         const zip = await openZip(await bytes(f));
         if (zip.names.includes(BACKUP_LIST)) {
-          for (const saved of readList(await zip.read(BACKUP_LIST))) {
+          const list = await zip.read(BACKUP_LIST);
+          for (const saved of readList(list)) {
             if (zip.names.includes(saved.file)) out.push({ name: saved.file, read: () => zip.read(saved.file), saved });
             else failed(saved.name, 'missing from the backup');
           }
+          adoptPatches(readPatches(list));
           continue;
         }
         const names = zip.names.filter(isGpx);

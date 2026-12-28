@@ -1,6 +1,7 @@
 import { deflateSync } from 'fflate';
-import { ACTIVITIES, loadPoints, type TripInfo } from './library';
+import { ACTIVITIES, keptPatches, loadPoints, type TripInfo } from './library';
 import type { Pool } from './pool';
+import { isPatch, type Patch } from './scramble';
 import { crc32, zipBlob, type Packed } from './zip';
 
 /** A backup is a zip of GPX files, plus this list with what GPX cannot hold: IDs, activities, hidden trips, edit times. */
@@ -11,7 +12,7 @@ export class BadBackup extends Error {}
 const day = (ms: number | null) => (ms === null ? 'Undated' : new Date(ms).toISOString().slice(0, 10));
 
 export async function makeBackup(trips: TripInfo[], pool: Pool, progress: (done: number, of: number) => void): Promise<Blob> {
-  const list: BackupTrip[] = trips.map(t => ({ ...t, file: `trips/${day(t.start)} ${t.name.replace(/[^\p{L}\p{N} ._()-]+/gu, '-').slice(0, 80)} ${t.id.slice(0, 8)}.gpx` }));
+  const list: BackupTrip[] = trips.map(({ places: _, ...t }) => ({ ...t, file: `trips/${day(t.start)} ${t.name.replace(/[^\p{L}\p{N} ._()-]+/gu, '-').slice(0, 80)} ${t.id.slice(0, 8)}.gpx` }));
   const files: { name: string; packed: Packed }[] = [];
   let next = 0, done = 0;
   // A few at a time, so the full recordings are never all in memory
@@ -23,10 +24,15 @@ export async function makeBackup(trips: TripInfo[], pool: Pool, progress: (done:
       progress(++done, list.length);
     }
   }));
-  const text = new TextEncoder().encode(JSON.stringify({ app: 'Heatway', version: 1, savedAt: new Date().toISOString(), trips: list }, null, 1));
+  const text = new TextEncoder().encode(JSON.stringify({ app: 'Heatway', version: 1, savedAt: new Date().toISOString(), scrambled: keptPatches(), trips: list }, null, 1));
   return zipBlob([{ name: BACKUP_LIST, packed: { bytes: deflateSync(text), size: text.length, crc: crc32(text) } }, ...files]);
 }
 
+/** The scrambled areas, so another device hides the same ones. Older backups have none. */
+export function readPatches(bytes: Uint8Array): Patch[] {
+  const { scrambled } = JSON.parse(new TextDecoder().decode(bytes));
+  return Array.isArray(scrambled) ? scrambled.filter(isPatch).map(({ x, y, seed }) => ({ x, y, seed })) : [];
+}
 /** Checks every value, as the file could come from anywhere. */
 export function readList(bytes: Uint8Array): BackupTrip[] {
   let data: any;
