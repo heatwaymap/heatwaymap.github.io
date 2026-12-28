@@ -21,7 +21,19 @@ button:disabled { opacity: .6; cursor: default; }
 :focus-visible { outline: 3px solid #fb8440; outline-offset: 2px; }
 input { accent-color: var(--accent); }
 progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
-#import { width: 100%; }
+#importBox .actions { margin-top: 0; }
+#importBox .actions button { flex: 1; }
+#status:empty, #privacyInfo:empty { margin: 0; }
+#others { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
+#others .tick { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
+#others .tick + p { margin: 0; }
+#share { width: 100%; margin-top: 12px; }
+#tripBox { margin-top: 16px; border-top: 1px solid var(--line); }
+#tripBox > summary { display: flex; align-items: center; gap: 10px; min-height: 52px; cursor: pointer; list-style: none; }
+#tripBox > summary::-webkit-details-marker { display: none; }
+#tripBox > summary::before { content: ''; flex: none; width: 8px; height: 8px; margin: 0 4px; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: -45deg; }
+#tripBox[open] > summary::before { rotate: 45deg; }
+#tripBox > summary h2 { flex: 1; }
 #activityBox { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; }
 #activity { flex: 1; padding: 0 10px; }
 #summary { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-top: 14px; }
@@ -41,7 +53,7 @@ progress { width: 100%; margin-top: 10px; accent-color: var(--accent); }
 .off { opacity: .6; }
 .pick { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-top: 1px solid var(--line); cursor: pointer; }
 input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none; }
-#tools { margin-top: 14px; }
+#tools { margin-top: 4px; }
 #tools .actions { margin-top: 0; }
 #tools .actions button { padding: 0 12px; }
 .danger { border-color: #a4161a; color: #a4161a; font-weight: 600; }

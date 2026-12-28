@@ -28,7 +28,7 @@ export async function gpxSources(files: File[], failed: (name: string, why: stri
           const list = await zip.read(BACKUP_LIST);
           for (const saved of readList(list)) {
             if (zip.names.includes(saved.file)) out.push({ name: saved.file, read: () => zip.read(saved.file), saved });
-            else failed(saved.name, 'missing from the backup');
+            else failed(saved.name, 'missing from the zip');
           }
           adoptPatches(readPatches(list));
           continue;

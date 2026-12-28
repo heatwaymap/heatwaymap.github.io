@@ -34,6 +34,8 @@ async function open(size, base, dpr = 1, ctx = null, url = page0) {
   await page.goto(url);
   await ready(page);
   await page.waitForFunction(() => window.heatwayMap?.loaded(), null, { timeout: 15000 });
+  // The trip list starts folded. Most checks look inside it, so open it here
+  page.startedFolded = await page.evaluate(() => { const box = document.getElementById('tripBox'), folded = !box.open; box.open = true; return folded; });
   return page;
 }
 const settle = page => page.evaluate(() => new Promise(r => { const m = window.heatwayMap; m.once('idle', r); m.triggerRepaint(); }));
@@ -102,6 +104,7 @@ if (!process.env.ONLY_LIBRARY)
   check('trips kept after closing the page', l.length === 10, l);
   const v = await again.evaluate(() => { const m = window.heatwayMap, c = m.getCenter(); return [c.lng, c.lat, m.getZoom()]; });
   check('M4: opens on the last view', Math.abs(v[0] - 0.5) < 1e-4 && Math.abs(v[1] - 50.35) < 1e-4 && v[2] === 9.5, v);
+  check('T1: the trip list starts folded, with its count in view', again.startedFolded && (await again.textContent('#tripCount')).startsWith('10 trips'), await again.textContent('#tripCount'));
   check('look settings kept', await again.isChecked('input[value=Green]'));
   await go(again, [0, 50.001], 15);
   const c = pixel(await again.locator('#map').screenshot(), 380, 350);
@@ -141,7 +144,7 @@ if (!process.env.ONLY_LIBRARY)
   check('T3: and stays in the list with its edits', text.includes('Hiking') && text.includes('Hidden'), text);
   await page.close();
   const again = await open(null, false, 1, page.context());
-  const kept = await again.locator('#list li', { hasText: 'Second' }).innerText();
+  const kept = await again.locator('#list li', { hasText: 'Second' }).textContent(); // innerText is empty until the unfolded list is painted
   check('T3: edits are kept after closing', kept.includes('Hiking') && kept.includes('Hidden'), kept);
   await go(again, [0.11, 48], 14); await again.evaluate(() => window.heatwayMap.setPaintProperty('heat', 'raster-opacity', 1)); await settle(again);
   c = pixel(await again.locator('#map').screenshot(), 500, 350); check('T3: heat counts 2 of the 3', c.join() === '251,132,64', c);
@@ -172,9 +175,13 @@ if (!process.env.ONLY_LIBRARY)
   await page.click('#panel >> text=Close'); await page.click('[data-go=settings]');
   await page.click('#placeNames'); await page.waitForTimeout(300); check('switched off, file names return and typed names stay', (await names(page)) === 'c,My ride <&>,a', await names(page));
   await page.click('#placeNames'); await page.waitForTimeout(200);
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#backup')]);
+  await page.click('[data-go=trips]');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
   await download.saveAs('/tmp/backup-test.zip');
-  check('the backup is noted', (await page.textContent('#backupInfo')).includes('Nothing has been added'), await page.textContent('#backupInfo'));
+  await page.waitForFunction(() => !document.getElementById('export').disabled);
+  check('D2: the export says how to bring everything back', (await page.textContent('#status')).startsWith('Exported 3 trips'), await page.textContent('#status'));
+  await page.click('[data-go=settings]'); await page.waitForTimeout(300);
+  check('D2: Settings tell when it was', (await page.textContent('#storage')).includes('Nothing has been added'), await page.textContent('#storage'));
   const all = p => p.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points', 'lines']); const [a, b, c] = ['trips', 'points', 'lines'].map(s => t.objectStore(s).getAll()); t.oncomplete = () => r(JSON.stringify([a.result, b.result.map(x => [...x.lon, ...x.lat, ...x.time, ...x.segments]), c.result.map(l => l.map(x => x.length))])); }; }));
   const other = await open({ width: 1100, height: 700 }, false);
   await add(other, '/tmp/backup-test.zip');
@@ -184,9 +191,9 @@ if (!process.env.ONLY_LIBRARY)
   await other.locator('#list button', { hasText: 'My ride' }).click(); await other.fill('#panel input[type=text]', ''); await other.press('#panel input[type=text]', 'Enter'); await other.click('#panel .tick'); await other.waitForTimeout(200);
   check('clearing a typed name brings the town name back', !(await names(other)).includes('My ride'), await names(other));
   await add(other, '/tmp/backup-test.zip'); check('an older backup does not undo later edits', !(await names(other)).includes('My ride') && (await summary(other))[1] === '3 exact copies skipped', await summary(other));
-  const [d2] = await Promise.all([other.waitForEvent('download'), (async () => { await other.click('[data-go=settings]'); await other.click('#backup'); })()]);
+  const [d2] = await Promise.all([other.waitForEvent('download'), other.click('#export')]);
   await d2.saveAs('/tmp/backup-test2.zip'); await page.click('[data-go=trips]'); await add(page, '/tmp/backup-test2.zip');
-  check('a newer backup brings its edits', (await summary(page))[1] === '1 trip updated from the backup' && !(await names(page)).includes('My ride'), await summary(page));
+  check('a newer backup brings its edits', (await summary(page))[1] === '1 trip updated from an export' && !(await names(page)).includes('My ride'), await summary(page));
   await page.click('[data-go=settings]'); await page.click('text=Delete all data'); await page.click('text=Delete everything'); await page.waitForSelector('#empty:not([hidden])');
   check('delete all data leaves nothing', (await all(page)) === '[[],[],[]]');
   await page.context().close(); await other.context().close();
@@ -205,7 +212,7 @@ if (!process.env.ONLY_LIBRARY)
   };
   await add(page, [ride('one', a, b, old(1)), ride('two', a, b, old(2)), ride('three', a, b, old(3)), ride('new', c, d, Date.now() - 86400000)]);
   await see(page, [0.1002, 48]); check('the real map shows where trips start', !(await plain(page)));
-  await page.click('[data-go=settings]'); await page.check('#privacy'); await page.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(page);
+  await page.check('#privacy'); await page.waitForFunction(() => window.heatwayMap.getLayoutProperty('safe', 'visibility') === 'visible'); await solid(page);
   check('P7: the privacy view takes the real layers off the map', (await visible(page)) === 'safe', await visible(page));
   await see(page, [0.1002, 48]); check('P1: the start is gone', await plain(page));
   await see(page, [0.4998, 48]); check('P1: the end is gone', await plain(page));
@@ -225,7 +232,7 @@ if (!process.env.ONLY_LIBRARY)
   await again.click('#privacyOff'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
   await go(again, [0.1002, 48], 15); check('turned off, the real map is back', (await visible(again)).startsWith('heat') && (await again.evaluate(() => window.heatwayMap.getZoom())) === 15, await visible(again));
 
-  await again.click('[data-go=trips]'); await again.click('#tools >> text=Share a map');
+  await again.click('#share');
   const counted = n => again.waitForFunction(n => document.getElementById('panel').textContent.includes(`${n} on this map. 2 places you visit often are scrambled.`), n);
   await counted('7 trips'); check('the preview shows only the scrambled map', (await visible(again)) === 'safe', await visible(again));
   check('only the whole map can be shared', (await again.locator('#panel input').count()) === 1); await solid(again);
@@ -241,10 +248,10 @@ if (!process.env.ONLY_LIBRARY)
   const pw = png.readUInt32BE(16), panelRight = await again.evaluate(() => document.getElementById('panel').getBoundingClientRect().right - document.getElementById('map').getBoundingClientRect().left);
   check('S13: the picture holds only the part of the map in view', shot.suggestedFilename() === 'heatway-map.png' && Math.abs(pw - (1100 - await again.evaluate(() => document.getElementById('map').getBoundingClientRect().left) - Math.max(0, panelRight))) <= 1, pw);
   await again.click('#panel >> text=Close'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
-  await again.click('#tools >> text=Share a map'); await counted('7 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
+  await again.click('#share'); await counted('7 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
   await again.click('#panel >> text=Close');
-  await again.click('[data-go=settings]'); const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#backup')]); await saved.saveAs('/tmp/backup-circles.zip');
-  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#tools >> text=Share a map');
+  const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#export')]); await saved.saveAs('/tmp/backup-circles.zip');
+  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#share');
   await other.waitForFunction(() => document.getElementById('panel').textContent.includes('7 trips on this map.'));
   check('P3: another device restores the same areas from a backup', (await circles(other)) === first, await circles(other));
   await page.context().close(); await other.context().close();
