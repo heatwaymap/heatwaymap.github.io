@@ -1,32 +1,10 @@
-import { deflateSync } from 'fflate';
-import { ACTIVITIES, keptPatches, loadPoints, type TripInfo } from './library';
-import type { Pool } from './pool';
+import { ACTIVITIES, type TripInfo } from './library';
 import { isPatch, type Patch } from './scramble';
-import { crc32, zipBlob, type Packed } from './zip';
 
-/** A backup is a zip of GPX files, plus this list with what GPX cannot hold: IDs, activities, hidden trips, edit times. */
+/** Until December 2026 an export was a backup: a zip of GPX files, plus this list with what GPX cannot hold: IDs, activities, hidden trips, edit times. Those still import. */
 export const BACKUP_LIST = 'heatway.json';
 export type BackupTrip = TripInfo & { file: string };
 export class BadBackup extends Error {}
-
-const day = (ms: number | null) => (ms === null ? 'Undated' : new Date(ms).toISOString().slice(0, 10));
-
-export async function makeBackup(trips: TripInfo[], pool: Pool, progress: (done: number, of: number) => void): Promise<Blob> {
-  const list: BackupTrip[] = trips.map(({ places: _, ...t }) => ({ ...t, file: `trips/${day(t.start)} ${t.name.replace(/[^\p{L}\p{N} ._()-]+/gu, '-').slice(0, 80)} ${t.id.slice(0, 8)}.gpx` }));
-  const files: { name: string; packed: Packed }[] = [];
-  let next = 0, done = 0;
-  // A few at a time, so the full recordings are never all in memory
-  await Promise.all(pool.workers.map(async () => {
-    while (next < list.length) {
-      const i = next++, t = list[i], points = await loadPoints(t.id);
-      if (!points) throw new Error(`the points of ${t.name} are missing`);
-      files[i] = { name: t.file, packed: await pool.run<Packed>({ type: 'pack', name: t.name, planned: t.planned, points }) };
-      progress(++done, list.length);
-    }
-  }));
-  const text = new TextEncoder().encode(JSON.stringify({ app: 'Heatway', version: 1, savedAt: new Date().toISOString(), scrambled: keptPatches(), trips: list }, null, 1));
-  return zipBlob([{ name: BACKUP_LIST, packed: { bytes: deflateSync(text), size: text.length, crc: crc32(text) } }, ...files]);
-}
 
 /** The scrambled areas, so another device hides the same ones. Older backups have none. */
 export function readPatches(bytes: Uint8Array): Patch[] {

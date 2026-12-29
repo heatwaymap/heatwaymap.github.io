@@ -2,9 +2,10 @@
 import { chromium } from 'playwright-core';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 const [zip, out = '/tmp/shots'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true }); mkdirSync('/tmp/tilecache', { recursive: true });
 const curl = promisify(execFile);
@@ -186,26 +187,62 @@ if (!process.env.ONLY_LIBRARY)
   await page.click('#placeNames'); await page.waitForTimeout(300); check('switched off, file names return and typed names stay', (await names(page)) === 'c,My ride <&>,a', await names(page));
   await page.click('#placeNames'); await page.waitForTimeout(200);
   await page.click('[data-go=trips]');
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#export')]);
-  await download.saveAs('/tmp/backup-test.zip');
-  await page.waitForFunction(() => !document.getElementById('export').disabled);
-  check('D2: the export says how to bring everything back', (await page.textContent('#status')).startsWith('Exported 3 trips'), await page.textContent('#status'));
+  const exported = async p => { // the files in the zip, and what the page says about it
+    const [d] = await Promise.all([p.waitForEvent('download'), p.click('#export')]); await d.saveAs('/tmp/export-test.zip');
+    await p.waitForFunction(() => !document.getElementById('export').disabled);
+    return [unzipSync(readFileSync('/tmp/export-test.zip')), await p.textContent('#status')];
+  };
+  const same = (zip, files) => Object.keys(zip).sort().join() === files.map(f => f.name).sort().join() && files.every(f => f.buffer.equals(Buffer.from(zip[f.name])));
+  const rides = [ride('a', york, leeds, 1), ride('b', york, leeds, 2), ride('c', leeds, york, 3)];
+  let [zipped, says] = await exported(page);
+  check('D2: the export holds the imported files, byte for byte, and nothing else', same(zipped, rides), Object.keys(zipped));
+  check('D2: and says so', says.startsWith('Exported 3 GPX files in one zip, exactly as you imported them.'), says);
   await page.click('[data-go=settings]'); await page.waitForTimeout(300);
-  check('D2: Settings tell when it was', (await page.textContent('#storage')).includes('Nothing has been added'), await page.textContent('#storage'));
-  const all = p => p.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points', 'lines']); const [a, b, c] = ['trips', 'points', 'lines'].map(s => t.objectStore(s).getAll()); t.oncomplete = () => r(JSON.stringify([a.result, b.result.map(x => [...x.lon, ...x.lat, ...x.time, ...x.segments]), c.result.map(l => l.map(x => x.length))])); }; }));
+  check('D2: Settings tell when it was', (await page.textContent('#storage')).includes('No trips added since'), await page.textContent('#storage'));
   const other = await open({ width: 1100, height: 700 }, false);
-  await add(other, '/tmp/backup-test.zip');
-  check('D2: restoring on an empty device gives the same trips and edits', (await all(other)) === (await all(page)), await summary(other));
-  await go(page, [-1.3155, 53.8775], 11); await go(other, [-1.3155, 53.8775], 11);
-  check('D2: and the same heat', (await page.locator('#map').screenshot()).equals(await other.locator('#map').screenshot()));
-  await other.locator('#list button', { hasText: 'My ride' }).click(); await other.fill('#panel input[type=text]', ''); await other.press('#panel input[type=text]', 'Enter'); await other.click('#panel .tick'); await other.waitForTimeout(200);
-  check('clearing a typed name brings the town name back', !(await names(other)).includes('My ride'), await names(other));
-  await add(other, '/tmp/backup-test.zip'); check('an older backup does not undo later edits', !(await names(other)).includes('My ride') && (await summary(other))[1] === '3 exact copies skipped', await summary(other));
-  const [d2] = await Promise.all([other.waitForEvent('download'), other.click('#export')]);
-  await d2.saveAs('/tmp/backup-test2.zip'); await page.click('[data-go=trips]'); await add(page, '/tmp/backup-test2.zip');
-  check('a newer backup brings its edits', (await summary(page))[1] === '1 trip updated from an export' && !(await names(page)).includes('My ride'), await summary(page));
+  await add(other, '/tmp/export-test.zip');
+  check('D2: another device gets the trips without the edits', (await names(other)) === 'Leeds to York,York to Leeds,York to Leeds' && !(await other.textContent('#list')).includes('Hidden'), await names(other));
+  // An export from before, with its list of names and edits
+  const all = p => p.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { const t = e.target.result.transaction(['trips', 'points', 'lines', 'files']); const [a, b, c, d] = ['trips', 'points', 'lines', 'files'].map(s => t.objectStore(s).getAll()); t.oncomplete = () => r(JSON.stringify([a.result.map(({ original, updatedAt, ...x }) => x), b.result.map(x => [...x.lon, ...x.lat, ...x.time, ...x.segments]), c.result.map(l => l.map(x => x.length)), d.result.length])); }; }));
+  const list = JSON.parse(await all(page))[0].map(({ places, ...t }) => ({ ...t, updatedAt: t.name.startsWith('My ride') ? Date.now() : t.addedAt, file: `trips/${t.id}.gpx` })); // edited after the other device got the trips
+  writeFileSync('/tmp/old-export.zip', zipSync({ 'heatway.json': strToU8(JSON.stringify({ app: 'Heatway', version: 1, scrambled: [], trips: list })), ...Object.fromEntries(list.map(t => [t.file, new Uint8Array(rides.find(r => r.name === t.sourceFile).buffer)])) }));
+  await add(other, '/tmp/old-export.zip');
+  check('an older export still brings its edits', (await summary(other))[1] === '1 trip updated from an export' && (await names(other)).includes('My ride'), await summary(other));
+  await page.click('[data-go=trips]');
+  const third = await open({ width: 1100, height: 700 }, false); await add(third, '/tmp/old-export.zip');
+  check('and restores the same trips on an empty device', JSON.stringify(JSON.parse(await all(third)).slice(0, 3)) === JSON.stringify(JSON.parse(await all(page)).slice(0, 3)), await summary(third));
+  await go(page, [-1.3155, 53.8775], 11); await go(third, [-1.3155, 53.8775], 11);
+  check('with the same heat', (await page.locator('#map').screenshot()).equals(await third.locator('#map').screenshot()));
+  await third.locator('#list button', { hasText: 'My ride' }).click(); await third.fill('#panel input[type=text]', ''); await third.press('#panel input[type=text]', 'Enter'); await third.waitForTimeout(200);
+  check('clearing a typed name brings the town name back', !(await names(third)).includes('My ride'), await names(third));
+  await add(third, '/tmp/old-export.zip'); check('an older export does not undo later edits', !(await names(third)).includes('My ride') && (await summary(third))[1] === '3 exact copies skipped', await summary(third));
+  await third.context().close();
+  // A library from before files were kept (version 2 of the database)
+  await other.evaluate(async () => {
+    const wait = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }), stores = ['trips', 'points', 'lines'];
+    let db = await wait(indexedDB.open('heatway')); const kept = {};
+    for (const s of stores) { const t = db.transaction(s).objectStore(s); kept[s] = [await wait(t.getAllKeys()), await wait(t.getAll())]; }
+    db.close(); await wait(indexedDB.deleteDatabase('heatway'));
+    const open = indexedDB.open('heatway', 2);
+    open.onupgradeneeded = () => { const d = open.result; d.createObjectStore('deleted', { keyPath: 'id' }); d.createObjectStore('trips', { keyPath: 'id' }).createIndex('fingerprint', 'fingerprint', { unique: true }); d.createObjectStore('lines'); d.createObjectStore('points'); };
+    db = await wait(open); const tx = db.transaction(stores, 'readwrite');
+    for (const s of stores) kept[s][0].forEach((k, i) => { const v = kept[s][1][i]; if (s === 'trips') { delete v.original; tx.objectStore(s).add(v); } else tx.objectStore(s).add(v, k); });
+    await new Promise(r => { tx.oncomplete = r; }); db.close();
+  });
+  await other.close(); const old = await open(null, false, 1, other.context());
+  [zipped, says] = await exported(old);
+  check('a library from before opens, and exports files rebuilt from its points', Object.keys(zipped).sort().join() === 'a.gpx,b.gpx,c.gpx' && says.includes('3 were rebuilt') && !Object.values(zipped).some(f => Buffer.from(f).includes('My ride')), [Object.keys(zipped), says]);
+  await add(old, rides); const again = await summary(old); await old.click('#summary >> text=Close'); [zipped, says] = await exported(old);
+  check('importing the files once more makes later exports exact', again[1] === '3 exact copies skipped' && same(zipped, rides) && says.includes('exactly as you imported them') && (await names(old)).includes('My ride'), [again, says]);
+  // Two trips from one file: it stays until both are gone
+  const two = { name: 'a.gpx', mimeType: '', buffer: Buffer.from(ride('x', york, leeds, 5).buffer.toString().replace('</gpx>', '') + ride('y', leeds, york, 6).buffer.toString().replace('<gpx>', '')) };
+  await add(old, [two]); await old.click('#summary >> text=Close'); [zipped] = await exported(old);
+  check('two files with one name both get in', Object.keys(zipped).length === 4 && [zipped['a.gpx'], zipped['a (2).gpx']].some(f => two.buffer.equals(Buffer.from(f))), Object.keys(zipped));
+  const drop = async day => { await old.locator('#list button', { hasText: day }).click(); await old.click('#panel >> text=Delete trip'); await old.click('#panel .danger'); await old.waitForFunction(d => !document.getElementById('list').textContent.includes(d), day); };
+  await drop('5 Jan'); const half = Object.keys((await exported(old))[0]).length; await drop('6 Jan');
+  check('a file goes with its last trip', half === 4 && Object.keys((await exported(old))[0]).length === 3 && JSON.parse(await all(old))[3] === 3, half);
   await page.click('[data-go=settings]'); await page.click('text=Delete all data'); await page.click('text=Delete everything'); await page.waitForSelector('#empty:not([hidden])');
-  check('delete all data leaves nothing', (await all(page)) === '[[],[],[]]');
+  check('delete all data leaves nothing', (await all(page)) === '[[],[],[],0]');
   await page.context().close(); await other.context().close();
 }
 
@@ -260,10 +297,15 @@ if (!process.env.ONLY_LIBRARY)
   await again.click('#panel >> text=Close'); await again.waitForFunction(() => window.heatwayMap.getLayoutProperty('heat', 'visibility') === 'visible');
   await again.click('#share'); await counted('7 trips'); check('S11: heat is off again for the next map', !(await heat.locator('input').isChecked()));
   await again.click('#panel >> text=Close');
-  const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#export')]); await saved.saveAs('/tmp/backup-circles.zip');
-  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/backup-circles.zip'); await other.click('#share');
+  const [saved] = await Promise.all([again.waitForEvent('download'), again.click('#export')]); await saved.saveAs('/tmp/export-circles.zip');
+  const inside = unzipSync(readFileSync('/tmp/export-circles.zip'));
+  check('P3: an export gives no scrambled area away', Object.keys(inside).length === 7 && Object.keys(inside).every(n => n.endsWith('.gpx')), Object.keys(inside));
+  // An export from before carried them
+  const kept = await again.evaluate(() => new Promise(r => { indexedDB.open('heatway').onsuccess = e => { e.target.result.transaction('trips').objectStore('trips').getAll().onsuccess = q => r(q.target.result); }; }));
+  writeFileSync('/tmp/old-circles.zip', zipSync({ 'heatway.json': strToU8(JSON.stringify({ app: 'Heatway', version: 1, scrambled: JSON.parse(first), trips: kept.map(({ places, original, ...t }) => ({ ...t, file: t.sourceFile })) })), ...inside }));
+  const other = await open({ width: 1100, height: 700 }, false); await add(other, '/tmp/old-circles.zip'); await other.click('#share');
   await other.waitForFunction(() => document.getElementById('panel').textContent.includes('7 trips on this map.'));
-  check('P3: another device restores the same areas from a backup', (await circles(other)) === first, await circles(other));
+  check('P3: another device restores the same areas from an older export', (await circles(other)) === first, await circles(other));
   await page.context().close(); await other.context().close();
 }
 

@@ -27,7 +27,7 @@ export type Request =
   | { type: 'safeTile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; snap: boolean; roads?: RoadTile; streets: number[][] | null }
   | { type: 'hit'; id: number; x: number; y: number; z: number; reach: number; style: HeatStyle; roads?: RoadTile }
   | { type: 'tile'; id: number; z: number; x: number; y: number; scale: number; style: HeatStyle; roads?: RoadTile; /** Highlight this one trip instead of the heat. */ only?: string };
-export interface Parsed { trips: Trip[]; planned: Trip[] }
+export interface Parsed { packed: Packed; trips: Trip[]; planned: Trip[] }
 
 const trips = new Map<string, IndexedTrip & { hidden: boolean }>();
 let ctx: OffscreenCanvasRenderingContext2D | null = null;
@@ -69,17 +69,18 @@ function snapTile({ z, x, y, bytes }: RoadTile, trips: Map<string, IndexedTrip>,
   return result;
 }
 
+const pack = (bytes: Uint8Array): Packed => ({ bytes: deflateSync(bytes, { level: 6 }), size: bytes.length, crc: crc32(bytes) });
+
 async function handle(m: Request): Promise<unknown> {
   switch (m.type) {
     case 'parse': {
       const gpx = parseGpx(new TextDecoder().decode(m.bytes));
       const base = m.name.split('/').pop()!.replace(/\.gpx$/i, '');
-      return { trips: gpx.tracks.map(t => makeTrip(t, base)), planned: gpx.routes.map(t => makeTrip(t, base, true)) } satisfies Parsed;
+      return { packed: pack(m.bytes), trips: gpx.tracks.map(t => makeTrip(t, base)), planned: gpx.routes.map(t => makeTrip(t, base, true)) } satisfies Parsed;
     }
     case 'add': for (const t of m.trips) trips.set(t.id, { ...indexTrip(t.lines), hidden: t.hidden }); snappedTiles.clear(); for (const t of m.trips) cut.delete(t.id); return null;
     case 'pack': {
-      const text = new TextEncoder().encode(writeGpx(m.name, m.points, m.planned));
-      return { bytes: deflateSync(text, { level: 6 }), size: text.length, crc: crc32(text) } satisfies Packed;
+      return pack(new TextEncoder().encode(writeGpx(m.name, m.points, m.planned)));
     }
     case 'hide': { const t = trips.get(m.trip); if (t) t.hidden = m.hidden; return null; }
     case 'remove': for (const id of m.trips) { trips.delete(id); cut.delete(id); safeTrips.delete(id); for (const s of snappedTiles.values()) s.delete(id); } return null;
