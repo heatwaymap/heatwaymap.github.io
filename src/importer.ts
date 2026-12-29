@@ -1,12 +1,12 @@
 import { gpxSources } from './files';
-import { Duplicate, editTrip, restoreTrip, saveTrip, type Activity, type TripInfo } from './library';
+import { attachOriginal, Duplicate, editTrip, newId, restoreTrip, saveTrip, type Activity, type Original, type TripInfo } from './library';
 import { pool, settings } from './map';
 import { nameByPlaces } from './places';
 import type { BackupTrip } from './backup';
 import type { Trip } from './trip';
 import type { Drawable, Parsed } from './worker';
 
-export interface Planned { file: string; trip: Trip }
+export interface Planned { file: string; trip: Trip; original: Original }
 export interface Result { added: TripInfo[]; duplicates: string[]; planned: Planned[]; failed: string[]; /** Trips already here whose edits came from a backup. */ updated: string[] }
 const short = (path: string) => path.split('/').pop()!;
 
@@ -22,11 +22,12 @@ export async function importFiles(files: File[], library: TripInfo[], activity: 
     const s = sources.shift();
     if (!s) return;
     try {
-      const { trips, planned } = await pool.run<Parsed>({ type: 'parse', name: s.name, bytes: await s.read() });
+      const { trips, planned, packed } = await pool.run<Parsed>({ type: 'parse', name: s.name, bytes: await s.read() });
+      const original: Original = { id: newId(), name: short(s.name), packed };
       if (s.saved) await putBack(result, s.saved, [...trips, ...planned][0], library, l => batch.push(l));
       else if (!trips.length && !planned.length) result.failed.push(`${short(s.name)}: no track points`);
-      if (!s.saved) for (const trip of planned) result.planned.push({ file: short(s.name), trip });
-      if (!s.saved) for (const trip of trips) await keep(result, trip, short(s.name), activity, l => batch.push(l));
+      if (!s.saved) for (const trip of planned) result.planned.push({ file: original.name, trip, original });
+      if (!s.saved) for (const trip of trips) await keep(result, trip, original, library, activity, l => batch.push(l));
       if (batch.length >= 25) await flush();
     } catch (e) { result.failed.push(`${short(s.name)}: ${(e as Error).message}`); }
     progress(++done, of);
@@ -52,19 +53,22 @@ async function putBack(result: Result, { file: _, ...info }: BackupTrip, trip: T
   } else result.duplicates.push(here.name);
 }
 
-async function keep(result: Result, trip: Trip, file: string, activity: Activity, drawLater: (trip: Drawable) => void) {
+async function keep(result: Result, trip: Trip, original: Original, library: TripInfo[], activity: Activity, drawLater: (trip: Drawable) => void) {
   try {
-    const { id, hidden } = result.added[result.added.push(await saveTrip(trip, file, activity, nameByPlaces(trip.lines), settings.placeNames)) - 1];
+    const { id, hidden } = result.added[result.added.push(await saveTrip(trip, original, activity, nameByPlaces(trip.lines), settings.placeNames)) - 1];
     drawLater({ id, hidden, lines: trip.lines });
   } catch (e) {
-    if (e instanceof Duplicate) result.duplicates.push(file); else result.failed.push(`${file}: ${(e as Error).message}`);
+    if (!(e instanceof Duplicate)) { result.failed.push(`${original.name}: ${(e as Error).message}`); return; }
+    result.duplicates.push(original.name);
+    const here = library.find(t => t.fingerprint === trip.fingerprint);
+    if (here) await attachOriginal(here, original);
   }
 }
 
 /** The "Import anyway" choice for planned routes. */
-export async function importPlanned(planned: Planned[], activity: Activity, draw: (lines: Drawable[]) => Promise<unknown>): Promise<Result> {
+export async function importPlanned(planned: Planned[], library: TripInfo[], activity: Activity, draw: (lines: Drawable[]) => Promise<unknown>): Promise<Result> {
   const result: Result = { added: [], duplicates: [], planned: [], failed: [], updated: [] }, batch: Drawable[] = [];
-  for (const p of planned) await keep(result, p.trip, p.file, activity, l => batch.push(l));
+  for (const p of planned) await keep(result, p.trip, p.original, library, activity, l => batch.push(l));
   if (batch.length) await draw(batch);
   return result;
 }

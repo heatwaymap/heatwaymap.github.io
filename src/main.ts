@@ -1,5 +1,5 @@
 import './style.css';
-import { makeBackup } from './backup';
+import { makeExport } from './export';
 import { droppedFiles, namedByContent } from './files';
 import { STEPS } from './heat';
 import { importFiles, importPlanned, type Result } from './importer';
@@ -222,7 +222,7 @@ function showTrips() {
     el('ul', { className: 'rows' }, ...rows.map(row)))));
   showTools();
   $('tripCount').replaceChildren(`${plural(trips.length, 'trip')} · `, far(trips.reduce((s, t) => s + t.distanceKm, 0)));
-  $('status').textContent = trips.length ? '' : 'You can also drop them anywhere on this page. A zip exported from Heatway brings back its trips and your edits.';
+  $('status').textContent = trips.length ? '' : 'You can also drop them anywhere on this page.';
   $('others').hidden = $('tripBox').hidden = !trips.length;
   $('legend').hidden = !trips.length;
   fitExport();
@@ -277,7 +277,7 @@ function showSummary(r: Result, first: boolean) {
     ...names(`${plural(r.updated.length, 'trip')} updated from an export`, r.updated),
     ...names(`${plural(r.duplicates.length, 'exact copy', 'exact copies')} skipped`, r.duplicates),
     ...names(`${plural(r.planned.length, 'planned route')} skipped`, r.planned.map(p => p.trip.name === p.file.replace(/\.gpx$/i, '') ? p.file : `${p.trip.name} (${p.file})`),
-      el('button', { onclick: () => void run(() => importPlanned(r.planned, activity(), draw)) }, 'Import anyway')),
+      el('button', { onclick: () => void run(() => importPlanned(r.planned, trips, activity(), draw)) }, 'Import anyway')),
     ...names(`${plural(r.failed.length, 'file')} failed`, r.failed),
     el('div', { className: 'actions' }, ...(r.added.length ? [see] : []), el('button', { onclick: close }, 'Close')));
   box.hidden = false;
@@ -296,13 +296,13 @@ addEventListener('drop', async e => { if (!hasFiles(e)) return; e.preventDefault
 // ---- Settings and legend
 async function showStorage() {
   const { kept, used } = await storageState();
-  const last = lastExport(), changes = trips.filter(t => Math.max(t.addedAt, t.updatedAt) > last).length;
+  const last = lastExport(), added = trips.filter(t => t.addedAt > last).length;
   const size = used === null ? '' : `Heatway uses ${used < 1e6 ? 'less than 1' : number(used / 1e6)} MB. `;
   $('storage').textContent = !saving ? 'This browser does not let Heatway save trips, so they last until you close the page. A private window can cause this.'
     : size + (kept ? 'The browser will not clear your trips on its own.' : 'The browser may clear your trips if the device runs very low on space, so export them now and then.')
-    + (!trips.length ? '' : !last ? ' You have not exported them on this device yet.' : ` Last export: ${moment.format(last)}. ${changes ? `${plural(changes, 'trip')} added or changed since.` : 'Nothing has been added or changed since.'}`);
+    + (!trips.length ? '' : !last ? ' You have not exported them on this device yet.' : ` Last export: ${moment.format(last)}. ${added ? `${plural(added, 'trip')} added since.` : 'No trips added since.'}`);
 }
-// ---- Export (D2): one zip that is both the trips as GPX files and a full backup. Importing it brings everything back.
+// ---- Export (D2): the imported GPX files in one zip, unchanged and with nothing added
 const lastExport = () => { try { return Number(localStorage.getItem('heatway.backup')) || 0; } catch { return 0; } };
 async function exportTrips() {
   if (busy) return;
@@ -311,14 +311,15 @@ async function exportTrips() {
   bar.removeAttribute('value');
   try {
     const started = Date.now();
-    const file = await makeBackup(trips, pool, (done, of) => { bar.value = done / of; $('status').textContent = `Packing ${done} of ${plural(of, 'trip')}…`; });
+    const { zip, files, rebuilt } = await makeExport(trips, pool, (done, of) => { bar.value = done / of; $('status').textContent = `Packing ${done} of ${plural(of, 'file')}…`; });
     const a = el('a') as HTMLAnchorElement;
-    a.href = URL.createObjectURL(file);
+    a.href = URL.createObjectURL(zip);
     a.download = `heatway-trips-${new Date().toLocaleDateString('sv')}.zip`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     try { localStorage.setItem('heatway.backup', String(started)); } catch { /* only for the date in Settings */ }
-    $('status').textContent = `Exported ${plural(trips.length, 'trip')} as GPX files in one zip, with your edits. Import the zip here or on another device to bring everything back.`;
+    $('status').textContent = !rebuilt ? `Exported ${plural(files, 'GPX file')} in one zip, exactly as you imported ${files === 1 ? 'it' : 'them'}. Names and other edits are not included.`
+      : `Exported ${plural(files, 'GPX file')} in one zip. ${rebuilt === 1 ? 'One was' : `${number(rebuilt)} were`} rebuilt from saved points, because Heatway did not keep imported files before. Import your GPX files once more and later exports will be exact copies.`;
   } catch (e) { $('status').textContent = `Nothing was exported: ${(e as Error).message}.`; }
   finally { setBusy(false); }
 }

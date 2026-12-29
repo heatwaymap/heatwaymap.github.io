@@ -1,6 +1,7 @@
 import type { Bounds } from './map';
 import { isPatch, mergePatches, placesOf, type Patch, type Places } from './scramble';
 import type { RawPoints, Trip } from './trip';
+import type { Packed } from './zip';
 
 export const ACTIVITIES = { motorcycle: 'Motorcycle', cycling: 'Cycling', hiking: 'Hiking', driving: 'Driving', other: 'Other' } as const;
 export type Activity = keyof typeof ACTIVITIES;
@@ -14,7 +15,11 @@ export interface TripInfo {
   sourceFile: string; addedAt: number; updatedAt: number;
   /** Where it begins, ends and stops. Trips saved before scrambling existed get it when a scrambled map is first needed. */
   places?: Places;
+  /** The imported file, in the `files` store. Trips saved before files were kept have none until the file is imported again. */
+  original?: string;
 }
+/** A GPX file exactly as it was imported, compressed. One file can hold several trips. */
+export interface Original { id: string; name: string; packed: Packed }
 export class Duplicate extends Error {}
 
 const wait = <T>(r: IDBRequest<T>) => new Promise<T>((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -24,9 +29,10 @@ const memory = new Set<string>(); // fingerprints, when nothing can be saved
 /** False when the browser refuses storage; trips then last until the page closes. */
 export async function openLibrary(): Promise<boolean> {
   try {
-    const request = indexedDB.open('heatway', 2);
+    const request = indexedDB.open('heatway', 3);
     request.onupgradeneeded = e => {
-      request.result.createObjectStore('deleted', { keyPath: 'id' }); // new in version 2
+      request.result.createObjectStore('files', { keyPath: 'id' }); // new in version 3
+      if (e.oldVersion < 2) request.result.createObjectStore('deleted', { keyPath: 'id' });
       if (e.oldVersion >= 1) return;
       // Three stores, so listing and drawing never load the full recordings
       request.result.createObjectStore('trips', { keyPath: 'id' }).createIndex('fingerprint', 'fingerprint', { unique: true });
@@ -48,18 +54,20 @@ export async function loadLines(ids: string[]): Promise<Int32Array[][]> {
 }
 export const loadPoints = (id: string): Promise<RawPoints> => wait(db!.transaction('points').objectStore('points').get(id));
 
-const newId = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+export const loadOriginal = (id: string): Promise<Original | undefined> => wait(db!.transaction('files').objectStore('files').get(id));
+
+export const newId = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 const time = (v: number) => (Number.isNaN(v) ? null : v);
 
 /** Saves all of a trip or none of it. Throws Duplicate for an exact copy. */
-export async function saveTrip(trip: Trip, sourceFile: string, activity: Activity, placeName: string | null, usePlace: boolean): Promise<TripInfo> {
+export async function saveTrip(trip: Trip, original: Original, activity: Activity, placeName: string | null, usePlace: boolean): Promise<TripInfo> {
   const now = Date.now();
   const info: TripInfo = {
     id: newId(), fingerprint: trip.fingerprint, name: (usePlace && placeName) || trip.name, fileName: trip.name, placeName, handNamed: false, activity, planned: trip.planned, hidden: false,
     start: time(trip.start), end: time(trip.end), distanceKm: trip.distanceKm, points: trip.points, bounds: trip.bounds,
-    sourceFile, addedAt: now, updatedAt: now, places: placesOf(trip.lines, trip.raw),
+    sourceFile: original.name, addedAt: now, updatedAt: now, places: placesOf(trip.lines, trip.raw), original: original.id,
   };
-  await store(info, trip);
+  await store(info, trip, original);
   return info;
 }
 /** Puts back a trip from a backup as it was, with its ID and edit times. */
@@ -68,22 +76,30 @@ export async function restoreTrip(info: TripInfo, trip: Trip) {
   await store(info, trip);
   if (db) await finish(db.transaction('deleted', 'readwrite'), tx => { tx.objectStore('deleted').delete(info.id); });
 }
-async function store(info: TripInfo, trip: Trip) {
+async function store(info: TripInfo, trip: Trip, original?: Original) {
   if (!db) {
     if (memory.has(info.fingerprint)) throw new Duplicate();
     memory.add(info.fingerprint);
     return;
   }
   await new Promise<void>((ok, no) => {
-    const tx = db!.transaction(['trips', 'lines', 'points'], 'readwrite');
+    const tx = db!.transaction(['trips', 'lines', 'points', 'files'], 'readwrite');
     let failure: Error | null = null;
     const add = tx.objectStore('trips').add(info);
     add.onerror = () => { if (add.error?.name === 'ConstraintError') failure = new Duplicate(); };
     tx.objectStore('lines').add(trip.lines, info.id);
     tx.objectStore('points').add(trip.raw, info.id);
+    if (original) tx.objectStore('files').put(original);
     tx.oncomplete = () => ok();
     tx.onabort = () => no(failure ?? new Error(tx.error?.name === 'QuotaExceededError' ? 'no storage space left' : 'could not be saved'));
   });
+}
+
+/** Keeps the imported file for a trip that was saved before files were kept. Not an edit, so the edit times stay. */
+export async function attachOriginal(trip: TripInfo, original: Original) {
+  if (!db || trip.original) return;
+  await finish(db.transaction(['trips', 'files'], 'readwrite'), tx => { tx.objectStore('files').put(original); tx.objectStore('trips').put({ ...trip, original: original.id }); });
+  trip.original = original.id;
 }
 
 export const autoName = (t: TripInfo, usePlace: boolean) => (usePlace && t.placeName) || t.fileName;
@@ -102,11 +118,17 @@ export async function editTrip(trip: TripInfo, edit: TripEdit, updatedAt = Date.
 /** Deletes trips for good. Only their IDs are kept, so a later sync can delete them elsewhere too. */
 export async function deleteTrips(trips: TripInfo[]) {
   if (!db) { for (const t of trips) memory.delete(t.fingerprint); return; }
-  await finish(db.transaction(['trips', 'lines', 'points', 'deleted'], 'readwrite'), tx => {
+  await finish(db.transaction(['trips', 'lines', 'points', 'deleted', 'files'], 'readwrite'), tx => {
     for (const { id } of trips) {
       for (const store of ['trips', 'lines', 'points']) tx.objectStore(store).delete(id);
       tx.objectStore('deleted').put({ id, deletedAt: Date.now() });
     }
+    // A file goes with its last trip
+    const left = tx.objectStore('trips').getAll() as IDBRequest<TripInfo[]>;
+    left.onsuccess = () => {
+      const used = new Set(left.result.map(t => t.original));
+      for (const { original } of trips) if (original && !used.has(original)) tx.objectStore('files').delete(original);
+    };
   });
 }
 const finish = (tx: IDBTransaction, work: (tx: IDBTransaction) => void) => new Promise<void>((ok, no) => {
@@ -126,7 +148,7 @@ export const adoptPatches = (other: Patch[]) => { if (other.length) keepPatches(
 
 /** Removes everything this app has saved. */
 export async function deleteEverything() {
-  if (db) await finish(db.transaction(['trips', 'lines', 'points', 'deleted'], 'readwrite'), tx => { for (const s of ['trips', 'lines', 'points', 'deleted']) tx.objectStore(s).clear(); });
+  if (db) await finish(db.transaction(['trips', 'lines', 'points', 'deleted', 'files'], 'readwrite'), tx => { for (const s of ['trips', 'lines', 'points', 'deleted', 'files']) tx.objectStore(s).clear(); });
   for (const key of Object.keys(localStorage)) if (key.startsWith('heatway.')) localStorage.removeItem(key);
 }
 

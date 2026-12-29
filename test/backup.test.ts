@@ -2,6 +2,7 @@ import { deflateSync, unzipSync } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../src/map', () => ({}));
 import { readList } from '../src/backup';
+import { uniqueNames } from '../src/export';
 import { parseGpx, writeGpx } from '../src/gpx';
 import { makeTrip } from '../src/trip';
 import { crc32, zipBlob } from '../src/zip';
@@ -26,4 +27,5 @@ describe('D2: backup', () => {
     expect(list('{')).toThrow('damaged'); expect(list({ app: 'x', trips: [] })).toThrow('not a Heatway'); expect(list({ version: 2 })).toThrow('newer');
     expect(list({ app: 'Heatway', version: 1, trips: [{ id: 'x' }] })).toThrow('damaged');
   });
+  it('numbers files that share a name', () => expect(uniqueNames(['a.gpx', 'A.GPX', 'a (2).gpx', 'a.gpx', 'b'])).toEqual(['a.gpx', 'A (2).GPX', 'a (2) (2).gpx', 'a (3).gpx', 'b']));
 });
